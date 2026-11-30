@@ -20,8 +20,8 @@ class ProcessingStatus(str, Enum):
 # ── BCS ──────────────────────────────────────────────────────────────────────
 
 class BCSResult(BaseModel):
-    bcs_score: float = Field(..., ge=0.0, le=5.0)
-    bcs_scale: str = "1-5"
+    bcs_score: float = Field(..., ge=0.0, le=10.0)
+    bcs_scale: str = "DairyNZ 1-10"
     condition: str
     confidence: float = Field(..., ge=0.0, le=1.0)
     observations: List[str]
@@ -55,7 +55,8 @@ class SecondaryCattleInfo(BaseModel):
 
 class VideoAnalysisResult(BaseModel):
     is_cattle_detected: bool = True
-    bcs_score: float = Field(default=3.0, ge=0.0, le=5.0)
+    bcs_score: float = Field(default=5.0, ge=0.0, le=10.0)
+    bcs_scale: str = "DairyNZ 1-10"
     disease_status: str = "Healthy"
     breed: str = "Crossbred Cattle"
     weight_kg: float = 450.0

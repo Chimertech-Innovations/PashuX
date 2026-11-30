@@ -27,9 +27,17 @@ export default function MuzzleCheck() {
     }
   }, [user, navigate]);
 
+  const SUPPORTED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.bmp'];
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const rawFile = e.target.files[0];
+      const isImg = SUPPORTED_IMAGE_EXTS.some(ext => rawFile.name.toLowerCase().endsWith(ext)) || rawFile.type.startsWith('image/');
+      if (!isImg) {
+        setError(`This image file type is not supported (${rawFile.name}). Please upload supported image files: JPG, JPEG, PNG, WEBP, or HEIC.`);
+        e.target.value = '';
+        return;
+      }
       const selectedFile = await compressImage(rawFile);
       const previewUrl = URL.createObjectURL(selectedFile);
       

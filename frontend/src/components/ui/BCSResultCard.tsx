@@ -1,6 +1,7 @@
 import type { BCSResult } from '@/types';
 import { getBCSProductRecommendations } from '@/utils/bcsProducts';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { evaluateDairyNZBcs } from '@/utils/naitRfid';
 
 interface Props {
   result: BCSResult;
@@ -10,19 +11,20 @@ const IHERD_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.
 
 function scoreColor(score: number, isInvalid: boolean): string {
   if (isInvalid || score <= 0) return '#ef4444';
-  if (score <= 1.5) return '#ef4444';
-  if (score <= 2.0) return '#f59e0b';
-  if (score <= 3.5) return '#10b981';
-  if (score <= 4.0) return '#f59e0b';
+  if (score < 3.0) return '#ef4444'; // Statutory Welfare Alert
+  if (score < 4.0) return '#f59e0b';
+  if (score <= 5.5) return '#10b981'; // Target Calving/Mating Ideal
+  if (score <= 6.5) return '#10b981';
+  if (score <= 7.5) return '#f59e0b';
   return '#ef4444';
 }
 
 function scoreConditionBadge(score: number, isInvalid: boolean) {
   if (isInvalid || score <= 0) return 'badge-red';
-  if (score <= 1.5) return 'badge-red';
-  if (score <= 2.0) return 'badge-amber';
-  if (score <= 3.5) return 'badge-green';
-  if (score <= 4.0) return 'badge-amber';
+  if (score < 3.0) return 'bg-rose-100 border-rose-300 text-rose-800 font-black';
+  if (score < 4.0) return 'badge-amber';
+  if (score <= 6.5) return 'badge-green';
+  if (score <= 7.5) return 'badge-amber';
   return 'badge-red';
 }
 
@@ -32,13 +34,36 @@ export default function BCSResultCard({ result }: Props) {
   const color = scoreColor(result.bcs_score, isInvalid);
   const radius = 42;
   const circ = 2 * Math.PI * radius;
-  const pct = isInvalid || result.bcs_score <= 0 ? 0 : ((result.bcs_score - 1) / 4);
-  const dash = circ * Math.max(0, Math.min(1, pct));
+  // DairyNZ 1 - 10 scale percentage
+  const pct = isInvalid || result.bcs_score <= 0 ? 0 : Math.min(1, Math.max(0, (result.bcs_score - 1) / 9));
+  const dash = circ * pct;
 
+  const dairyNzEval = evaluateDairyNZBcs(result.bcs_score);
   const recData = getBCSProductRecommendations(result.bcs_score, []);
 
   return (
     <div className="space-y-6 animate-fade-up">
+      {/* Statutory Welfare Alert Banner if < 3.0 */}
+      {!isInvalid && dairyNzEval.isWelfareAlert && (
+        <div className="p-4 sm:p-5 rounded-3xl bg-rose-50 border-2 border-rose-400 shadow-md flex items-start gap-4">
+          <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center font-black flex-shrink-0 shadow-md">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-6 h-6">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+            </svg>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white">
+                Statutory Welfare Alert (&lt;3.0)
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm font-bold text-rose-900 mt-1 leading-relaxed">
+              Body condition score is critically below the New Zealand animal welfare minimum threshold of 3.0. Immediate supplemental feeding, parasite screening, and veterinary intervention are required.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Score + condition */}
       <div className="glass-card p-8 border border-slate-300 bg-white relative overflow-hidden shadow-md rounded-3xl">
         <div className="flex flex-col sm:flex-row items-center gap-8 relative z-10">
@@ -60,7 +85,7 @@ export default function BCSResultCard({ result }: Props) {
                 {isInvalid || result.bcs_score <= 0 ? 'N/A' : result.bcs_score.toFixed(1)}
               </span>
               <span className="text-[10px] text-slate-900 font-black tracking-wider uppercase mt-0.5">
-                {isInvalid ? 'Invalid' : t('bcs_of_scale', 'OF 5.0 SCALE')}
+                {isInvalid ? 'Invalid' : 'DAIRYNZ 1–10'}
               </span>
             </div>
           </div>
@@ -69,7 +94,14 @@ export default function BCSResultCard({ result }: Props) {
           <div className="flex-1 text-center sm:text-left">
             <p className="section-label mb-1.5 text-slate-900 font-black">{t('bcs_diagnostic_result', 'BCS DIAGNOSTIC RESULT')}</p>
             <h2 className="text-2xl font-black text-slate-900 tracking-tight mb-2">{translateOutput(result.condition)}</h2>
-            <span className={scoreConditionBadge(result.bcs_score, isInvalid)}>{translateOutput(result.condition)}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={scoreConditionBadge(result.bcs_score, isInvalid)}>{translateOutput(result.condition)}</span>
+              {!isInvalid && result.bcs_score < 3.0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-black bg-rose-600 text-white shadow-xs">
+                  Statutory Welfare Alert (&lt;3.0)
+                </span>
+              )}
+            </div>
 
             {/* Confidence metric bar */}
             <div className="mt-5 max-w-sm">

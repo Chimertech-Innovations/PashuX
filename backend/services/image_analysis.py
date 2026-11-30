@@ -227,38 +227,24 @@ def _smart_fallback_disease(frame_paths: List[str]) -> DiseaseResult:
 
 
 BCS_PROMPT = """\
-You are an expert livestock nutritionist and veterinarian specializing in cattle and buffalo Body Condition Scoring (BCS).
-Analyse the provided image(s) or video frames carefully using standard 1.00 to 5.00 veterinary scales (0.25 resolution).
+You are an expert livestock nutritionist and veterinarian specializing in dairy cattle Body Condition Scoring (BCS).
+Analyse the provided image(s) or video frames carefully using the DairyNZ 1.0 to 10.0 scale (0.5 resolution).
 
-VETERINARY DIAGNOSTIC DECISION TREE & CALIBRATION:
-1. Pelvic Thurl Cavity (between Hook and Pin bone):
-   - Distinct "V" SHAPE cavity -> BCS MUST BE <= 2.75 (typically 2.25 - 2.50).
-   - Smooth, open "U" SHAPE cavity -> BCS is 3.00 - 3.25.
-   - Flat or rounded fat pad over rump -> BCS is >= 3.50.
-2. Short Ribs & Flank:
-   - Corrugated, visible, or individually distinguishable short ribs under skin -> BCS MUST BE BETWEEN 2.00 AND 2.75 (most commonly 2.25 - 2.50).
-   - DO NOT OVERESTIMATE: Active dairy cows (HF, Jersey, Sahiwal, Gir) and indigenous cattle naturally have lean frames. You are strictly forbidden from assigning 3.0+ or 3.5 if ribs or spine corrugations are visible!
+VETERINARY DIAGNOSTIC CALIBRATION (DairyNZ 1-10 Scale):
+1. Score < 3.0 (Statutory Welfare Alert <3.0):
+   - Severely underconditioned / emaciated cow. Short ribs and spine saw-toothed and sharp, deep hollow pelvic thurl cavity.
+   - If score is < 3.0, you MUST include in condition label: "Statutory Welfare Alert (<3.0)".
+2. Score 3.0 - 4.0:
+   - Thin / lean milking cow. Spine continuous raised ridge, individual short ribs discernible.
+3. Score 4.5 - 5.5:
+   - Target range for Calving and Mating (DairyNZ optimal dairy condition). Ribs covered with smooth uniform fat layer, hook and pin bones smoothly rounded, shallow U-shaped pelvic contour.
+4. Score 6.0 - 7.0:
+   - Fleshy / moderate condition. Short ribs smooth, flat rump.
+5. Score 7.5 - 10.0:
+   - Overconditioned / heavy fat. Fat rolls flanking tailhead and pin bones.
 
-VETERINARY BCS SCALING STANDARDS (1.00 - 5.00):
-
-CATTLE 5-POINT SCALE (Ferguson / Edmonson / Elanco / ICAR):
-- 1.00 (Emaciated): Deep cavity around tailhead, sharp spinous processes like saw teeth, severe muscle wasting, deep V-shaped pelvic depression.
-- 2.00 (Thin): Spine continuous sharp ridge, individual short ribs visible halfway, hooks and pins sharp with prominent V depression.
-- 2.25 (Thin-to-Moderate): Spine ridge prominent, ends of short ribs visible individually, hooks/pins angular, clear V cavity.
-- 2.50 (Slightly Thin / Active Dairy & Indigenous Conformation): Ribs and short ribs visible (corrugated flank appearance), hooks and pins angular and prominent, clear "V" cavity between hook and pin, shallow tailhead hollow.
-- 2.75 (Moderate Lean): Short ribs slightly smoothed, hooks/pins visible with slight smoothing, shallow V-to-U cavity.
-- 3.00 (Ideal / Moderate): Smooth uniform fat cover over ribs (no individual ribs seen), rounded hooks and pins, smooth "U" cavity, well-filled flank.
-- 3.25 (Ideal Condition): Ribs smooth and covered, hooks/pins rounded, shallow U cavity.
-- 3.50 - 4.00 (Overconditioned / Fat): Ribs completely covered by thick subcutaneous fat, rounded fat mounds over hooks and pins, thurl flat, palpable fat patches flanking tailhead.
-- 4.50 - 5.00 (Obese / Heavy): Tailhead buried in thick fat folds, spinous processes undetectable, heavy fat rolls over hips and ribs.
-
-WATER BUFFALO 5-POINT SCALE (ICAR Standards):
-- 1.00 (Emaciated / Very Poor): Deep hollows between hooks and pins, visible ribs, sharp rump bones, severe pelvic hollow.
-- 2.00 (Thin / Poor): Ribs and spine clearly visible, thin skin over hip bones, shallow flank fill.
-- 2.50 (Slightly Thin / Active Lactation): Rib ridges visible, angular hip bones, V-shaped thurl depression.
-- 3.00 (Ideal / Good): Smooth contour over rump, moderate fat cover on pin bones and ribs, well-filled flank, U-shaped thurl.
-- 4.00 (Fat / Heavy): Thick fat layer over ribs and rump, heavy brisket fill, smooth rounded hips.
-- 5.00 (Obese / Very Heavy): Heavy fat folds at tailhead, rump, and brisket, deep fat rolls around hips.
+WITHHOLDING NOTICE RULE:
+If the animal is treated or shows signs of clinical mastitis/infection requiring medical treatment, add to recommendations: "Milk Withholding: 48h (Do Not Dump to Vat)".
 
 CRITICAL ASSESSMENT RULES:
 

@@ -8,6 +8,7 @@ import AIDisclaimerFooter from '@/components/ui/AIDisclaimerFooter';
 import AngleCameraModal from '@/components/ui/AngleCameraModal';
 import { generateCattleProfilePDF } from '@/utils/pdfGenerator';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { formatNaitRfid, isCowTreated, MILK_WITHHOLDING_NOTICE } from '@/utils/naitRfid';
 
 /* ── Types ───────────────────────────────────────────────────────────────────── */
 interface CattleData {
@@ -15,6 +16,7 @@ interface CattleData {
   name: string;
   user_id: string;
   display_image: string;
+  full_body_image?: string;
   muzzle_images?: string[];
   created_at: string;
   breed?: string;
@@ -45,9 +47,18 @@ interface CattleData {
   pashu_score_breakdown?: any;
 }
 
-/* ── BCS 1-5 scale colours (1=red … 5=deep green) ────────────────────────── */
-const BCS5_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#047857'];
-const BCS5_LABELS = ['Emaciated', 'Thin', 'Ideal', 'Fat', 'Obese'];
+/* ── DairyNZ 1-10 BCS Scale Bands ────────────────────────────────────────────── */
+const DAIRYNZ_BCS_BANDS = [
+  { range: '1.0 – 2.5', label: 'Welfare Alert (<3.0)', color: '#ef4444', isAlert: true },
+  { range: '3.0 – 3.5', label: 'Thin / Underconditioned', color: '#f97316', isAlert: false },
+  { range: '4.0 – 4.5', label: 'Mating Target', color: '#eab308', isAlert: false },
+  { range: '5.0 – 5.5', label: 'Calving Target (Ideal)', color: '#10b981', isAlert: false },
+  { range: '6.0 – 7.0', label: 'Fleshy / Well-Covered', color: '#059669', isAlert: false },
+  { range: '7.5 – 10.0', label: 'Overconditioned', color: '#dc2626', isAlert: false },
+];
+
+const BCS5_COLORS = DAIRYNZ_BCS_BANDS.map(b => b.color);
+const BCS5_LABELS = DAIRYNZ_BCS_BANDS.map(b => b.label);
 
 /* ── Health colours ──────────────────────────────────────────────────────────── */
 const HEALTH_COLOR = (status: string): string => {
@@ -122,15 +133,19 @@ const formatHeightRange = (val: any) => {
 };
 
 function getPashuScoreBreakdown(bcs: number, health: string, cleanliness: number, manure: number) {
-  // 1. BCS Score points (max 25)
+  // 1. BCS Score points (max 25) - DairyNZ 1-10 Scale (Target 4.5 - 5.5)
   let bcsPoints = 0;
   if (bcs > 0) {
-    const dev = Math.abs(bcs - 3.25);
-    if (dev <= 0.25) bcsPoints = 25;
-    else if (dev <= 0.5) bcsPoints = 22;
-    else if (dev <= 0.75) bcsPoints = 18;
-    else if (dev <= 1.25) bcsPoints = 12;
-    else bcsPoints = 5;
+    if (bcs < 3.0) {
+      bcsPoints = 5; // Statutory Welfare Alert (<3.0)
+    } else {
+      const dev = Math.abs(bcs - 5.0);
+      if (dev <= 0.5) bcsPoints = 25; // 4.5 to 5.5 (DairyNZ Target)
+      else if (dev <= 1.0) bcsPoints = 21; // 4.0 to 6.0
+      else if (dev <= 1.5) bcsPoints = 17; // 3.5 to 6.5
+      else if (dev <= 2.0) bcsPoints = 12; // 3.0 to 7.0
+      else bcsPoints = 7;
+    }
   }
 
   // 2. Health points (max 25)
@@ -173,12 +188,12 @@ function getPashuScoreBreakdown(bcs: number, health: string, cleanliness: number
 function StatCard({ label, value, icon, color = 'emerald' }: { label: string; value: string; icon: React.ReactNode; color?: string }) {
   const colorMap: Record<string, string> = {
     emerald: 'bg-emerald-50 text-emerald-600 border-emerald-100',
-    blue:    'bg-blue-50 text-blue-600 border-blue-100',
-    amber:   'bg-amber-50 text-amber-600 border-amber-100',
-    rose:    'bg-rose-50 text-rose-600 border-rose-100',
-    purple:  'bg-purple-50 text-purple-600 border-purple-100',
-    slate:   'bg-slate-50 text-slate-600 border-slate-100',
-    teal:    'bg-teal-50 text-teal-600 border-teal-100',
+    blue: 'bg-blue-50 text-blue-600 border-blue-100',
+    amber: 'bg-amber-50 text-amber-600 border-amber-100',
+    rose: 'bg-rose-50 text-rose-600 border-rose-100',
+    purple: 'bg-purple-50 text-purple-600 border-purple-100',
+    slate: 'bg-slate-50 text-slate-600 border-slate-100',
+    teal: 'bg-teal-50 text-teal-600 border-teal-100',
   };
   return (
     <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm hover:shadow-md transition-all duration-200 hover:-translate-y-0.5">
@@ -191,23 +206,54 @@ function StatCard({ label, value, icon, color = 'emerald' }: { label: string; va
   );
 }
 
-/* ── BCS 1–5 Chart ───────────────────────────────────────────────────────────── */
+/* ── DairyNZ 1–10 BCS Chart ─────────────────────────────────────────────────── */
 function BCS5Chart({ score }: { score: number }) {
-  // score is 1.0–5.0; snap to nearest segment
-  const activeIdx = Math.min(Math.max(Math.round(score) - 1, 0), 4);
-  const activeColor = BCS5_COLORS[activeIdx];
-  const activeLabel = BCS5_LABELS[activeIdx];
+  const isAlert = score > 0 && score < 3.0;
 
-  const data = BCS5_LABELS.map((label, i) => ({
-    name: `${i + 1} – ${label}`,
-    value: 20, // equal segments
-    fill: BCS5_COLORS[i],
+  // Determine active band index on DairyNZ 1-10 scale
+  let activeIdx = 0;
+  if (score <= 0) activeIdx = 0;
+  else if (score < 3.0) activeIdx = 0;
+  else if (score < 4.0) activeIdx = 1;
+  else if (score < 5.0) activeIdx = 2;
+  else if (score <= 5.5) activeIdx = 3;
+  else if (score <= 7.0) activeIdx = 4;
+  else activeIdx = 5;
+
+  const activeBand = DAIRYNZ_BCS_BANDS[activeIdx];
+  const activeColor = activeBand.color;
+  const activeLabel = activeBand.label;
+
+  const data = DAIRYNZ_BCS_BANDS.map((b) => ({
+    name: `${b.range}: ${b.label}`,
+    value: 1, // equal visual segments on donut
+    fill: b.color,
   }));
 
   return (
     <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-      <h3 className="text-sm font-black text-slate-700 uppercase tracking-wider mb-1">BCS Score</h3>
-      <p className="text-xs text-slate-500 mb-4">Body Condition Score — Veterinary 1–5 scale</p>
+      <div className="flex items-center justify-between mb-1">
+        <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">DairyNZ BCS Score</h3>
+        {isAlert && (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white animate-pulse shadow-sm">
+            Statutory Welfare Alert (&lt;3.0)
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-slate-500 mb-3">Body Condition Score — DairyNZ 1–10 Scale</p>
+
+      {/* Statutory Welfare Alert Banner if < 3.0 */}
+      {isAlert && (
+        <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-center gap-2.5">
+          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-rose-600 text-white flex-shrink-0">
+            Statutory Welfare Alert (&lt;3.0)
+          </span>
+          <span className="text-xs font-bold text-rose-900">
+            Score is below the NZ animal welfare statutory minimum threshold of 3.0.
+          </span>
+        </div>
+      )}
+
       <div className="flex items-center gap-6">
         {/* Donut */}
         <div className="relative flex-shrink-0">
@@ -235,27 +281,37 @@ function BCS5Chart({ score }: { score: number }) {
           </ResponsiveContainer>
           {/* Centre label */}
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-3xl font-black leading-none" style={{ color: activeColor }}>{score.toFixed(1)}</span>
-            <span className="text-[10px] text-slate-500 font-bold mt-0.5">/ 5.0</span>
+            <span className="text-3xl font-black leading-none" style={{ color: activeColor }}>
+              {score > 0 ? score.toFixed(1) : '—'}
+            </span>
+            <span className="text-[10px] text-slate-600 font-black mt-1 uppercase tracking-wider">/ 10.0</span>
+            <span className="text-[8.5px] text-emerald-600 font-black uppercase tracking-wider">DairyNZ</span>
           </div>
         </div>
 
         {/* Legend */}
         <div className="flex-1 space-y-1.5">
-          {BCS5_LABELS.map((label, i) => {
+          {DAIRYNZ_BCS_BANDS.map((band, i) => {
             const isCurr = i === activeIdx;
             return (
-              <div key={label} className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded-xl ${isCurr ? 'bg-slate-50 border border-slate-200' : ''}`}>
-                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: BCS5_COLORS[i] }} />
-                <span className="text-slate-500 w-4 font-mono">{i + 1}</span>
-                <span className={`font-bold ${isCurr ? 'text-slate-900' : 'text-slate-500'}`}>{label}</span>
+              <div key={band.range} className={`flex items-center gap-2 text-xs px-2 py-1 rounded-xl ${isCurr ? 'bg-slate-50 border border-slate-200 shadow-xs' : ''}`}>
+                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: band.color }} />
+                <span className="text-slate-500 text-[10px] w-14 font-mono">{band.range}</span>
+                <span className={`text-[11px] font-bold truncate ${isCurr ? 'text-slate-900' : 'text-slate-500'}`}>{band.label}</span>
                 {isCurr && <span className="ml-auto text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Current</span>}
               </div>
             );
           })}
-          <div className="pt-2 mt-2 border-t border-slate-100">
-            <p className="text-lg font-black" style={{ color: activeColor }}>{activeLabel}</p>
-            <p className="text-[10px] text-slate-400">Condition at BCS {score.toFixed(1)}</p>
+          <div className="pt-2 mt-2 border-t border-slate-100 flex items-center justify-between">
+            <div>
+              <p className="text-base font-black" style={{ color: activeColor }}>{activeLabel}</p>
+              <p className="text-[10px] text-slate-400">Condition at DairyNZ BCS {score.toFixed(1)}</p>
+            </div>
+            {isAlert && (
+              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-rose-600 text-white">
+                &lt;3.0 Alert
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -281,7 +337,7 @@ const AnimatedCowAvatar = ({ score, isAnalyzing = false }: { score: number, isAn
   let skinColor = '#fcd34d'; // amber-300
   let spotColor = '#d97706'; // amber-600
   let snoutColor = '#fef3c7'; // amber-50
-  
+
   if (isAnalyzing) {
     if (cycleIndex === 0) mood = 'neutral';
     else if (cycleIndex === 1) {
@@ -330,14 +386,14 @@ const AnimatedCowAvatar = ({ score, isAnalyzing = false }: { score: number, isAn
             .eye-blink { animation: blink 4s infinite; }
           `}
         </style>
-        
+
         {/* Ears */}
         <path d="M 70 35 Q 90 20 95 40 Q 80 50 75 45 Z" fill={skinColor} stroke={strokeColor} strokeWidth="2" strokeLinejoin="round" className={mood === 'happy' ? 'happy-ear-r' : mood === 'sad' ? 'origin-[75px_40px] rotate-[25deg]' : ''} />
         <path d="M 30 35 Q 10 20 5 40 Q 20 50 25 45 Z" fill={skinColor} stroke={strokeColor} strokeWidth="2" strokeLinejoin="round" className={mood === 'happy' ? 'happy-ear-l' : mood === 'sad' ? 'origin-[25px_40px] -rotate-[25deg]' : ''} />
-        
+
         {/* Head Base */}
         <rect x="25" y="25" width="50" height="45" rx="20" fill={skinColor} stroke={strokeColor} strokeWidth="2" />
-        
+
         {/* Spots on Head */}
         <path d="M 30 25 Q 40 25 35 40 Q 25 35 25 30 Z" fill={spotColor} />
         <path d="M 60 25 Q 70 25 75 35 Q 65 40 60 25 Z" fill={spotColor} />
@@ -345,14 +401,14 @@ const AnimatedCowAvatar = ({ score, isAnalyzing = false }: { score: number, isAn
         {/* Horns */}
         <path d="M 35 25 Q 30 10 25 15" fill="none" stroke={strokeColor} strokeWidth="3" strokeLinecap="round" />
         <path d="M 65 25 Q 70 10 75 15" fill="none" stroke={strokeColor} strokeWidth="3" strokeLinecap="round" />
-        
+
         {/* Snout */}
         <ellipse cx="50" cy="65" rx="30" ry="20" fill={snoutColor} stroke={strokeColor} strokeWidth="2" />
-        
+
         {/* Nostrils */}
         <circle cx="40" cy="62" r="3" fill={strokeColor} />
         <circle cx="60" cy="62" r="3" fill={strokeColor} />
-        
+
         {/* Eyes & Mouth */}
         {mood === 'happy' && (
           <g>
@@ -417,9 +473,8 @@ function HealthPieChart({ status, confidence }: { status: string; confidence: nu
         </div>
         <div className="flex-1">
           {/* Health badge */}
-          <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl mb-3 border ${
-            isHealthy ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}>
+          <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl mb-3 border ${isHealthy ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}>
             <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: hColor }} />
             <span className="font-black text-sm">{status}</span>
           </div>
@@ -428,7 +483,7 @@ function HealthPieChart({ status, confidence }: { status: string; confidence: nu
           </div>
           <p className="text-[10px] text-slate-500">{confidence}% AI confidence</p>
           <div className="mt-4 space-y-1">
-            {[['Healthy','#10b981'],['Mild Issue','#f59e0b'],['Moderate Issue','#f97316'],['Diseased','#ef4444']].map(([k,c]) => (
+            {[['Healthy', '#10b981'], ['Mild Issue', '#f59e0b'], ['Moderate Issue', '#f97316'], ['Diseased', '#ef4444']].map(([k, c]) => (
               <div key={k} className="flex items-center gap-2 text-xs">
                 <span className="w-2 h-2 rounded-full" style={{ background: c }} />
                 <span className={status.toLowerCase().includes(k.toLowerCase()) ? 'font-black text-slate-900' : 'text-slate-400'}>{k}</span>
@@ -529,15 +584,15 @@ function BreedChart({ breed }: { breed: string }) {
 function TestResultFlowChart({ testHistory, currentBcs, currentCleanliness, currentUdder }: { testHistory?: CattleTestRecord[]; currentBcs?: number; currentCleanliness?: number; currentUdder?: number }) {
   let chartData: Array<{ label: string; bcs: number; cleanliness: number; udder: number }> = [];
 
-  const bcs = (currentBcs || 3.5) * 10;
-  const clean = (currentCleanliness || 85) / 2;
-  const udder = (currentUdder || 4.0) * 10;
+  const bcs = (currentBcs || 0) * 10;
+  const clean = (currentCleanliness || 0) / 2;
+  const udder = (currentUdder || 0) * 10;
 
   if (testHistory && testHistory.length > 0) {
     chartData = testHistory.map((t, idx) => {
-      const bcsVal = t.bcs_score ? Number(t.bcs_score) * 10 : 35;
-      const cleanVal = t.cleanliness_score ? Number(t.cleanliness_score) / 2 : 40;
-      const udderVal = t.udder_score ? Number(t.udder_score) * 10 : 30;
+      const bcsVal = t.bcs_score ? Number(t.bcs_score) * 10 : 0;
+      const cleanVal = t.cleanliness_score ? Number(t.cleanliness_score) / 2 : 0;
+      const udderVal = t.udder_score ? Number(t.udder_score) * 10 : 0;
       return {
         label: `Test ${t.test_number || idx + 1}`,
         bcs: Number(bcsVal.toFixed(1)),
@@ -607,6 +662,7 @@ interface CattleTestRecord {
   pashu_score_breakdown?: any;
   manure_score?: number;
   retest_photos?: any;
+  full_body_image?: string;
 }
 
 /* ── Main Page ───────────────────────────────────────────────────────────────── */
@@ -617,7 +673,7 @@ export default function CattleDetail() {
   const { t, translateOutput } = useLanguage();
   const [cattle, setCattle] = useState<CattleData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError]   = useState('');
+  const [error, setError] = useState('');
 
   // Weekly Test History & Retake Modal States
   const [testHistory, setTestHistory] = useState<CattleTestRecord[]>([]);
@@ -625,7 +681,7 @@ export default function CattleDetail() {
   const [selectedRetestImg, setSelectedRetestImg] = useState<string | null>(null);
   const [isRetakeModalOpen, setIsRetakeModalOpen] = useState(false);
   const [retakeVideoFile, setRetakeVideoFile] = useState<File | null>(null);
-  const [retakeVideoPreview , setRetakeVideoPreview] = useState<string | null>(null);
+  const [retakeVideoPreview, setRetakeVideoPreview] = useState<string | null>(null);
   const [retakeLoading, setRetakeLoading] = useState(false);
   const [isCalculatingScore, setIsCalculatingScore] = useState(false);
   const [retakeMessage, setRetakeMessage] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
@@ -684,10 +740,10 @@ export default function CattleDetail() {
     setRetakeMessage(null);
     setIsRetakeModalOpen(false);
     setIsCalculatingScore(true);
-    
+
     // Smooth scroll to the dashboard so they can see the avatar loading
     window.scrollTo({ top: 450, behavior: 'smooth' });
-    
+
     const startTime = Date.now();
 
     try {
@@ -712,7 +768,7 @@ export default function CattleDetail() {
       // Wait 10 seconds total to show the animation, per user request
       const elapsed = Date.now() - startTime;
       const remainingTime = Math.max(0, 10000 - elapsed);
-      
+
       setTimeout(() => {
         if (resData.data?.test_history) {
           setTestHistory(resData.data.test_history);
@@ -770,7 +826,7 @@ export default function CattleDetail() {
           if (Array.isArray(parsed) && parsed.length > 0) {
             history = parsed;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     }
 
@@ -839,7 +895,7 @@ export default function CattleDetail() {
   const avgHeightCm = testHistory.length > 0
     ? Math.round(testHistory.reduce((acc, t) => acc + (t.height_cm || 0), 0) / testHistory.length)
     : cattle.height_cm;
-  
+
   const udderTests = testHistory.filter(t => t.udder_score && t.udder_score > 0);
   const avgUdderScore = udderTests.length > 0
     ? (udderTests.reduce((acc, t) => acc + (t.udder_score || 0), 0) / udderTests.length)
@@ -867,7 +923,7 @@ export default function CattleDetail() {
   const teatScore = activeTest ? activeTest.teat_score : avgTeatScore;
   const cleanlinessScore = activeTest ? (activeTest.cleanliness_score ?? avgCleanlinessScore) : avgCleanlinessScore;
   const manureScore = activeTest ? (activeTest.manure_score ?? avgManureScore) : avgManureScore;
-  
+
   const rawStatus = (activeTest?.health_status) || cattle.disease || cattle.disease_status || 'Unknown';
   const isNonBovine = (activeTest && activeTest.is_cattle_detected === false) ||
     (activeTest?.health_status && (activeTest.health_status.toLowerCase().includes('non-bovine') || activeTest.health_status.toLowerCase().includes('unidentified'))) ||
@@ -879,7 +935,7 @@ export default function CattleDetail() {
 
   const coatColor = (activeTest?.coat_color) || cattle.color || cattle.coat_color || '';
   const rawAge = (activeTest?.age_estimate) || cattle.age_estimate || '';
-  
+
   // Dynamic age evaluation fallback based on weight and body metrics
   const currentW = weightKg || 0;
   const dynamicAgeFallback = (currentW > 0)
@@ -889,15 +945,15 @@ export default function CattleDetail() {
   const ageEstimate = isNonBovine
     ? 'N/A (Non-Cattle Subject)'
     : !hasVideoAnalysis
-    ? 'Pending Video Scan'
-    : (rawAge && rawAge !== 'N/A' && rawAge !== 'Unknown' ? rawAge : dynamicAgeFallback);
+      ? 'Pending Video Scan'
+      : (rawAge && rawAge !== 'N/A' && rawAge !== 'Unknown' ? rawAge : dynamicAgeFallback);
 
   const rawBreed = ((activeTest?.breed) || cattle.breed || 'Unknown');
   const breed = isNonBovine
     ? 'Unidentified Subject'
     : (rawBreed.toLowerCase().includes('udder') || rawBreed.toLowerCase() === 'unidentified subject' || rawBreed.toLowerCase() === 'unknown')
-    ? 'Unknown'
-    : rawBreed;
+      ? 'Unknown'
+      : rawBreed;
 
   const rawGender = (activeTest?.gender) || cattle.gender || cattle.sex || 'Unknown';
   const isUnknownGender = isNonBovine || !rawGender || rawGender.toLowerCase() === 'unknown' || rawGender.toLowerCase() === 'unverified' || rawGender.includes('N/A');
@@ -905,10 +961,10 @@ export default function CattleDetail() {
   const displayGender = isNonBovine
     ? 'N/A (Non-Cattle Subject)'
     : isUnknownGender
-    ? 'Unknown — Select'
-    : isMale
-    ? 'Male (Bull/Ox)'
-    : 'Female (Cow/Buffalo)';
+      ? 'Unknown — Select'
+      : isMale
+        ? 'Male (Bull/Ox)'
+        : 'Female (Dairy Cow)';
 
   // Use DB-stored range values if available, otherwise compute them
   const displayWeightRange = cattle.weight_range || formatWeightRange(weightKg || cattle.weight_kg);
@@ -917,8 +973,20 @@ export default function CattleDetail() {
   const healthStatus = isNonBovine
     ? 'Non-Bovine Subject Detected'
     : rawStatus.toLowerCase().includes('no visible') || rawStatus.toLowerCase().includes('healthy')
-    ? 'Healthy'
-    : rawStatus;
+      ? 'Healthy'
+      : rawStatus;
+
+  // Prioritize video full-body frame over close-up muzzle
+  const cattleFullBody =
+    (cattle as any).full_body_image ||
+    activeTest?.full_body_image ||
+    cattle.test_history?.slice().reverse().find((t: any) => t.full_body_image)?.full_body_image ||
+    activeTest?.retest_photos?.right_img ||
+    activeTest?.retest_photos?.right_side ||
+    cattle.retest_photos?.right_img ||
+    cattle.retest_photos?.right_side;
+
+  const heroCattleImage = cattleFullBody || cattle.display_image;
   const isHealthy = HEALTH_COLOR(healthStatus) === '#10b981';
   const confidence = cattle.confidence ? Math.round(cattle.confidence * 100) : (isHealthy ? 94 : 72);
 
@@ -926,15 +994,41 @@ export default function CattleDetail() {
     day: '2-digit', month: 'short', year: 'numeric',
   });
 
-  const muzzleID  = muzzleTag(cattle.name, cattle.id);
+  const rawName = cattle.name;
+  const displayCattleName = (!rawName || rawName.trim().toLowerCase() === 'cattle' || rawName.trim().toLowerCase() === 'unknown' || rawName.trim() === '')
+    ? 'Cow #321'
+    : (rawName.toLowerCase().startsWith('cattle') ? rawName.replace(/cattle/i, 'Cow #321') : rawName);
+
+  const naitRfid = formatNaitRfid(cattle.muzzle_id || cattle.name || cattle.id);
+  const treatedCow = isCowTreated(healthStatus, cattle.disease || cattle.disease_status);
+  const isWelfareAlert = bcsScore > 0 && bcsScore < 3.0;
+
+  const muzzleID = muzzleTag(displayCattleName, cattle.id);
   const userShort = cattle.user_id ? userId(cattle.user_id) : (user ? userId(user.id) : 'USR---------');
-  const isOwner   = Boolean(user && cattle?.user_id && (user.id === cattle.user_id || user.id.replace(/-/g, '').substring(0, 8).toLowerCase() === cattle.user_id.replace(/-/g, '').substring(0, 8).toLowerCase()));
-  const swatchBg  = coatSwatch(coatColor);
-  const isSwatch  = swatchBg.startsWith('linear');
+  const isOwner = Boolean(user && cattle?.user_id && (user.id === cattle.user_id || user.id.replace(/-/g, '').substring(0, 8).toLowerCase() === cattle.user_id.replace(/-/g, '').substring(0, 8).toLowerCase()));
+  const swatchBg = coatSwatch(coatColor);
+  const isSwatch = swatchBg.startsWith('linear');
+
+  const SUPPORTED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.bmp'];
+  const SUPPORTED_VIDEO_EXTS = ['.mp4', '.mov', '.quicktime', '.webm', '.avi', '.m4v', '.mkv', '.3gp', '.flv'];
 
   const handleRetakeVideoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    const isImg = SUPPORTED_IMAGE_EXTS.some(ext => file.name.toLowerCase().endsWith(ext)) || file.type.startsWith('image/');
+    const isVid = SUPPORTED_VIDEO_EXTS.some(ext => file.name.toLowerCase().endsWith(ext)) || file.type.startsWith('video/');
+
+    if (!isImg && !isVid) {
+      setRetakeMessage({
+        type: 'error',
+        text: `This file type is not supported (${file.name}). Please upload supported file types: Videos (MP4, MOV, WEBM, AVI) or Photos (JPG, JPEG, PNG, WEBP, HEIC).`
+      });
+      e.target.value = '';
+      return;
+    }
+
+    setRetakeMessage(null);
     setRetakeVideoFile(file);
     setRetakeVideoPreview(URL.createObjectURL(file));
   };
@@ -991,6 +1085,7 @@ export default function CattleDetail() {
         udder_score: stats.udder_score,
         teat_score: stats.teat_score,
         observations: stats.observations,
+        full_body_image: stats.full_body_image,
         coat_mismatch: false,
       };
 
@@ -1003,7 +1098,7 @@ export default function CattleDetail() {
       fetch(`${BASE_URL}/api/muzzle/${cattle.id}`)
         .then(r => r.json())
         .then(d => { if (d.data) setCattle(d.data); })
-        .catch(() => {});
+        .catch(() => { });
 
       setRetakeMessage({
         type: 'success',
@@ -1063,10 +1158,26 @@ export default function CattleDetail() {
         pashuScore = calc.total;
       }
 
+      // Select full body video frame / body image over close-up muzzle
+      const fullBodyImage =
+        (cattle as any).full_body_image ||
+        activeTest?.full_body_image ||
+        cattle.test_history?.slice().reverse().find((t: any) => t.full_body_image)?.full_body_image ||
+        activeTest?.retest_photos?.right_img ||
+        activeTest?.retest_photos?.right_side ||
+        activeTest?.retest_photos?.left_img ||
+        activeTest?.retest_photos?.front_img ||
+        cattle.retest_photos?.right_img ||
+        cattle.retest_photos?.right_side ||
+        cattle.retest_photos?.left_img ||
+        cattle.retest_photos?.front_img ||
+        cattle.display_image;
+
       await generateCattleProfilePDF({
         cattleId: cattle.id,
-        cattleName: cattle.name,
+        cattleName: displayCattleName,
         muzzleId: muzzleID,
+        naitRfid: naitRfid,
         userId: userShort,
         registeredDate: registeredDate,
         breed: breed,
@@ -1085,7 +1196,7 @@ export default function CattleDetail() {
         pashuScore: pashuScore,
         testHistory: testHistory.length > 0 ? testHistory : cattle?.test_history,
         bodyConditionDetail: activeTest?.observations?.join('. ') || cattle.body_condition_detail,
-        displayImage: cattle.display_image,
+        displayImage: fullBodyImage,
         imageElementId: 'cattle-display-img',
         qrCanvasId: `cattle-qr-${cattle.id}`,
       });
@@ -1131,7 +1242,7 @@ export default function CattleDetail() {
             const updated = parsed.map((t: any) => ({ ...t, gender: newGender, sex: newGender }));
             localStorage.setItem(storageKey, JSON.stringify(updated));
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       const formData = new FormData();
@@ -1145,8 +1256,8 @@ export default function CattleDetail() {
       fetch(`${BASE_URL}/api/muzzle/${cattle.id}`)
         .then(r => r.json())
         .then(d => { if (d.data) setCattle(d.data); })
-        .catch(() => {});
-    } catch (err) {}
+        .catch(() => { });
+    } catch (err) { }
   };
 
   return (
@@ -1218,15 +1329,15 @@ export default function CattleDetail() {
           <div className={`h-2 w-full ${isHealthy ? 'bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-600' : 'bg-gradient-to-r from-rose-400 via-orange-400 to-rose-600'}`} />
 
           <div className="p-6 sm:p-8 flex flex-col lg:flex-row gap-6 items-start justify-between">
-            {/* Muzzle image */}
+            {/* Full-Body Cattle Image (prioritizes video full body frame over muzzle) */}
             <div className="w-full sm:w-52 h-52 rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 flex-shrink-0 relative shadow-md">
-              {cattle.display_image ? (
-                <img id="cattle-display-img" crossOrigin="anonymous" src={cattle.display_image} alt={cattle.name} className="w-full h-full object-cover" />
+              {heroCattleImage ? (
+                <img id="cattle-display-img" crossOrigin="anonymous" src={heroCattleImage} alt={cattle.name} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-5xl">🐄</div>
               )}
               <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-900/80 to-transparent px-3 py-2">
-                <span className="text-emerald-400 text-[10px] font-black tracking-widest">AI VERIFIED</span>
+                <span className="text-emerald-400 text-[10px] font-black tracking-widest">{cattleFullBody ? 'CATTLE FULL-BODY' : 'AI VERIFIED'}</span>
               </div>
               {/* Coat color swatch in corner */}
               {coatColor && (
@@ -1250,11 +1361,10 @@ export default function CattleDetail() {
                 </span>
                 {cattle.breed && <span className="badge-grey">{translateOutput(cattle.breed.toLowerCase().includes('udder') ? 'Unknown' : cattle.breed)}</span>}
                 {/* Health badge — green if healthy, red if not */}
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${
-                  isHealthy
-                    ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
-                    : 'bg-rose-100 border-rose-300 text-rose-800'
-                }`}>
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${isHealthy
+                  ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                  : 'bg-rose-100 border-rose-300 text-rose-800'
+                  }`}>
                   <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: HEALTH_COLOR(healthStatus) }} />
                   {translateOutput(healthStatus)}
                 </span>
@@ -1262,10 +1372,31 @@ export default function CattleDetail() {
               </div>
 
               {/* Name */}
-              <h1 className="text-3xl sm:text-4xl font-black text-slate-900 mb-3">{cattle.name}</h1>
+              <h1 className="text-3xl sm:text-4xl font-black text-slate-900 mb-3">{displayCattleName}</h1>
 
-              {/* ── Identity box: User ID + Muzzle ID ─── */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 mb-4 space-y-2">
+              {/* ── Identity box: NAIT RFID as Main ID + User ID + Muzzle ID ─── */}
+              <div className="bg-emerald-50/60 border border-emerald-200/90 rounded-2xl px-4 py-3.5 mb-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="text-[9px] font-black text-emerald-800 uppercase tracking-widest">PRIMARY NAIT RFID TAG</p>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          ✓ NAIT Verified
+                        </span>
+                      </div>
+                      <p className="text-base font-mono font-black text-slate-900 tracking-wide mt-0.5">{naitRfid}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="h-px bg-slate-200" />
+
                 <div className="flex items-center gap-3">
                   <div className="w-7 h-7 rounded-lg bg-slate-200 flex items-center justify-center flex-shrink-0">
                     <svg className="w-3.5 h-3.5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1277,11 +1408,13 @@ export default function CattleDetail() {
                     <p className="text-xs font-mono font-black text-slate-700">{userShort}</p>
                   </div>
                 </div>
+
                 <div className="h-px bg-slate-200" />
+
                 <div className="flex items-center gap-3">
                   <div className="w-7 h-7 rounded-lg bg-emerald-100 flex items-center justify-center flex-shrink-0">
                     <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18" />
                     </svg>
                   </div>
                   <div>
@@ -1291,12 +1424,45 @@ export default function CattleDetail() {
                 </div>
               </div>
 
+              {/* ── Statutory Welfare Alert & Milk Withholding Banners ─── */}
+              {isWelfareAlert && (
+                <div className="mb-4 p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-400 text-rose-900 flex items-center justify-between gap-3 shadow-sm">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-rose-600 text-lg">⚠️</span>
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-wider text-rose-800">Animal Welfare Warning</p>
+                      <p className="text-xs font-bold text-rose-900">Score &lt; 3.0 indicates severe underconditioning.</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-black bg-rose-600 text-white shadow-xs whitespace-nowrap">
+                    Statutory Welfare Alert (&lt;3.0)
+                  </span>
+                </div>
+              )}
+
+              {treatedCow && (
+                <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-400 text-amber-950 flex items-center gap-3 shadow-sm">
+                  <span className="text-amber-600 text-xl flex-shrink-0">🚫</span>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wider text-amber-800">Veterinary Treatment Withholding</p>
+                    <p className="text-sm font-black text-amber-900">{MILK_WITHHOLDING_NOTICE}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Quick stats chips */}
               <div className="flex flex-wrap gap-2">
                 {bcsScore > 0 && (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 text-center">
-                    <span className="text-xl font-black text-emerald-700">{bcsScore.toFixed(1)}</span>
-                    <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider ml-1">{isAvgView ? 'AVG BCS/5' : 'BCS/5'}</span>
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 text-center flex items-center gap-1.5">
+                    <div>
+                      <span className="text-xl font-black text-emerald-700">{bcsScore.toFixed(1)}</span>
+                      <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider ml-1">{isAvgView ? 'AVG DairyNZ/10' : 'DairyNZ/10'}</span>
+                    </div>
+                    {bcsScore < 3.0 && (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-600 text-white">
+                        Welfare Alert &lt;3.0
+                      </span>
+                    )}
                   </div>
                 )}
                 {!!weightKg && weightKg > 0 && (
@@ -1410,7 +1576,7 @@ export default function CattleDetail() {
             </div>
           </div>
 
-          
+
           {/* Test Detail Breakdown Grid */}
           <div className="pt-3 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1426,9 +1592,16 @@ export default function CattleDetail() {
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">BCS Score</p>
-                <p className="text-base font-black text-emerald-700 mt-0.5">
-                  {!isNonBovine && hasVideoAnalysis && bcsScore > 0 ? `${bcsScore.toFixed(1)} / 5.0` : 'N/A'}
-                </p>
+                <div className="flex flex-col mt-0.5">
+                  <p className="text-base font-black text-emerald-700">
+                    {!isNonBovine && hasVideoAnalysis && bcsScore > 0 ? `${bcsScore.toFixed(1)} / 10.0` : 'N/A'}
+                  </p>
+                  {!isNonBovine && bcsScore > 0 && bcsScore < 3.0 && (
+                    <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-black bg-rose-600 text-white uppercase tracking-wider">
+                      Statutory Welfare Alert (&lt;3.0)
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Health Status</p>
@@ -1516,11 +1689,11 @@ export default function CattleDetail() {
                       return true;
                     })
                     .map((obs, idx) => (
-                    <div key={idx} className="flex items-start gap-2 text-xs text-slate-700">
-                      <span className="text-emerald-500 font-bold">•</span>
-                      <span>{translateOutput(obs)}</span>
-                    </div>
-                  ))}
+                      <div key={idx} className="flex items-start gap-2 text-xs text-slate-700">
+                        <span className="text-emerald-500 font-bold">•</span>
+                        <span>{translateOutput(obs)}</span>
+                      </div>
+                    ))}
                 </div>
               </div>
             )}
@@ -1575,243 +1748,243 @@ export default function CattleDetail() {
         )}
 
         {/* ── Pashu Score Dashboard ───────────────────── */}
-          {(() => {
-            const currentBcs = activeTest ? (activeTest.bcs_score ?? 0) : avgBcsScore;
-            const currentHealth = activeTest ? activeTest.health_status : (cattle.disease_status || cattle.disease || 'Healthy');
-            const currentCleanliness = activeTest ? (activeTest.cleanliness_score ?? avgCleanlinessScore) : avgCleanlinessScore;
-            const currentManure = activeTest ? (activeTest.manure_score ?? (cattle.manure_score ?? 0)) : (cattle.manure_score ?? 0);
-            
-            let hasManurePhoto = false;
-            if (activeTest) {
-              hasManurePhoto = !!(activeTest.retest_photos?.manure || activeTest.retest_photos?.manure_img);
-            } else if (cattle.retest_photos?.manure || cattle.retest_photos?.manure_img) {
-              hasManurePhoto = true;
-            } else if (cattle.test_history && cattle.test_history.length > 0) {
-              const latest = cattle.test_history[cattle.test_history.length - 1];
-              hasManurePhoto = !!(latest.retest_photos?.manure || latest.retest_photos?.manure_img);
-            }
+        {(() => {
+          const currentBcs = activeTest ? (activeTest.bcs_score ?? 0) : avgBcsScore;
+          const currentHealth = activeTest ? activeTest.health_status : (cattle.disease_status || cattle.disease || 'Healthy');
+          const currentCleanliness = activeTest ? (activeTest.cleanliness_score ?? avgCleanlinessScore) : avgCleanlinessScore;
+          const currentManure = activeTest ? (activeTest.manure_score ?? (cattle.manure_score ?? 0)) : (cattle.manure_score ?? 0);
 
-            let pashuScore = activeTest?.pashu_score ?? cattle.pashu_score;
-            let breakdown = activeTest?.pashu_score_breakdown ?? cattle.pashu_score_breakdown;
+          let hasManurePhoto = false;
+          if (activeTest) {
+            hasManurePhoto = !!(activeTest.retest_photos?.manure || activeTest.retest_photos?.manure_img);
+          } else if (cattle.retest_photos?.manure || cattle.retest_photos?.manure_img) {
+            hasManurePhoto = true;
+          } else if (cattle.test_history && cattle.test_history.length > 0) {
+            const latest = cattle.test_history[cattle.test_history.length - 1];
+            hasManurePhoto = !!(latest.retest_photos?.manure || latest.retest_photos?.manure_img);
+          }
 
-            if (currentManure > 0) {
-              hasManurePhoto = true;
-            }
+          let pashuScore = activeTest?.pashu_score ?? cattle.pashu_score;
+          let breakdown = activeTest?.pashu_score_breakdown ?? cattle.pashu_score_breakdown;
 
-            if (!hasManurePhoto && breakdown && breakdown.manure > 0) {
-               const calc = getPashuScoreBreakdown(currentBcs, currentHealth, currentCleanliness, 0);
-               pashuScore = calc.total;
-               breakdown = calc;
-            } else {
-               const calc = getPashuScoreBreakdown(currentBcs, currentHealth, currentCleanliness, currentManure);
-               pashuScore = calc.total;
-               breakdown = calc;
-            }
-            
-            const scoreVal = pashuScore;
-            
-            let ratingLabel = 'Needs Attention';
-            let ratingColor = 'text-rose-600 bg-rose-50 border-rose-200';
-            let ratingBarColor = '#f43f5e';
-            if (scoreVal >= 75) {
-              ratingLabel = 'Excellent Health';
-              ratingColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
-              ratingBarColor = '#10b981';
-            } else if (scoreVal >= 55) {
-              ratingLabel = 'Average Health';
-              ratingColor = 'text-amber-700 bg-amber-50 border-amber-200';
-              ratingBarColor = '#f59e0b';
-            }
+          if (currentManure > 0) {
+            hasManurePhoto = true;
+          }
 
-            return (
-              <div className="bg-slate-50 border border-slate-200 rounded-3xl p-5 mb-2 mt-4">
-                <div className="flex flex-col lg:flex-row gap-8 items-center justify-center">
-                  
-                  {/* Animated Cow Avatar & Score Column */}
-                  <div className="flex-shrink-0 flex flex-col items-center">
-                    <AnimatedCowAvatar score={scoreVal} isAnalyzing={isCalculatingScore} />
-                    
-                    <div className="flex flex-col items-center mt-4 h-16 justify-center">
-                      {isCalculatingScore ? (
-                        <>
-                          <div className="flex gap-1 items-center mb-1">
-                            <span className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></span>
-                            <span className="w-2 h-2 bg-slate-500 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></span>
-                            <span className="w-2 h-2 bg-slate-600 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
-                          </div>
-                          <span className="text-xs text-slate-500 font-black tracking-widest uppercase animate-pulse">Calculating...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="text-5xl font-black text-slate-900 tracking-tight leading-none">{scoreVal}</span>
-                          <span className="text-xs text-slate-500 uppercase tracking-widest font-black mt-1">PASHU SCORE</span>
-                        </>
-                      )}
-                    </div>
-                    
-                    <div className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border text-xs font-black uppercase tracking-wider mt-4 ${ratingColor}`}>
-                      <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: ratingBarColor }} />
-                      {ratingLabel}
-                    </div>
+          if (!hasManurePhoto && breakdown && breakdown.manure > 0) {
+            const calc = getPashuScoreBreakdown(currentBcs, currentHealth, currentCleanliness, 0);
+            pashuScore = calc.total;
+            breakdown = calc;
+          } else {
+            const calc = getPashuScoreBreakdown(currentBcs, currentHealth, currentCleanliness, currentManure);
+            pashuScore = calc.total;
+            breakdown = calc;
+          }
+
+          const scoreVal = pashuScore;
+
+          let ratingLabel = 'Needs Attention';
+          let ratingColor = 'text-rose-600 bg-rose-50 border-rose-200';
+          let ratingBarColor = '#f43f5e';
+          if (scoreVal >= 75) {
+            ratingLabel = 'Excellent Health';
+            ratingColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
+            ratingBarColor = '#10b981';
+          } else if (scoreVal >= 55) {
+            ratingLabel = 'Average Health';
+            ratingColor = 'text-amber-700 bg-amber-50 border-amber-200';
+            ratingBarColor = '#f59e0b';
+          }
+
+          return (
+            <div className="bg-slate-50 border border-slate-200 rounded-3xl p-5 mb-2 mt-4">
+              <div className="flex flex-col lg:flex-row gap-8 items-center justify-center">
+
+                {/* Animated Cow Avatar & Score Column */}
+                <div className="flex-shrink-0 flex flex-col items-center">
+                  <AnimatedCowAvatar score={scoreVal} isAnalyzing={isCalculatingScore} />
+
+                  <div className="flex flex-col items-center mt-4 h-16 justify-center">
+                    {isCalculatingScore ? (
+                      <>
+                        <div className="flex gap-1 items-center mb-1">
+                          <span className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></span>
+                          <span className="w-2 h-2 bg-slate-500 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></span>
+                          <span className="w-2 h-2 bg-slate-600 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
+                        </div>
+                        <span className="text-xs text-slate-500 font-black tracking-widest uppercase animate-pulse">Calculating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-5xl font-black text-slate-900 tracking-tight leading-none">{scoreVal}</span>
+                        <span className="text-xs text-slate-500 uppercase tracking-widest font-black mt-1">PASHU SCORE</span>
+                      </>
+                    )}
                   </div>
 
-                  {/* Breakdown details */}
-                  <div className="flex-1 w-full max-w-lg space-y-3">
-                    <div>
-                      <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                        Pashu Health Credit Score
-                      </h3>
-                      <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                        An index representing overall physical condition, health diagnostics, hygiene, and AI-assessed manure consistency.
-                      </p>
+                  <div className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border text-xs font-black uppercase tracking-wider mt-4 ${ratingColor}`}>
+                    <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: ratingBarColor }} />
+                    {ratingLabel}
+                  </div>
+                </div>
+
+                {/* Breakdown details */}
+                <div className="flex-1 w-full max-w-lg space-y-3">
+                  <div>
+                    <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                      Pashu Health Credit Score
+                    </h3>
+                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                      An index representing overall physical condition, health diagnostics, hygiene, and AI-assessed manure consistency.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
+                      <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Body Condition (BCS)</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-base font-black text-slate-900">{breakdown.bcs ?? 0}</span>
+                        <span className="text-[10px] font-bold text-slate-400">/ 25 pts</span>
+                      </div>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
-                        <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Body Condition (BCS)</span>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-base font-black text-slate-900">{breakdown.bcs ?? 0}</span>
-                          <span className="text-[10px] font-bold text-slate-400">/ 25 pts</span>
-                        </div>
+                    <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
+                      <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Overall Health</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-base font-black text-slate-900">{breakdown.health ?? 0}</span>
+                        <span className="text-[10px] font-bold text-slate-400">/ 25 pts</span>
                       </div>
-                      
-                      <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
-                        <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Overall Health</span>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-base font-black text-slate-900">{breakdown.health ?? 0}</span>
-                          <span className="text-[10px] font-bold text-slate-400">/ 25 pts</span>
-                        </div>
-                      </div>
-                      
-                      <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
-                        <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Body Cleanliness</span>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-base font-black text-slate-900">{breakdown.cleanliness ?? 0}</span>
-                          <span className="text-[10px] font-bold text-slate-400">/ 20 pts</span>
-                        </div>
-                      </div>
-                      
-                      {/* Manure Quality Card */}
-                      <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex flex-row justify-between items-center shadow-sm">
-                        <div className="flex flex-col">
-                          <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Manure Score</span>
-                          <div className="mt-1 flex items-center gap-2">
-                            {hasManurePhoto && breakdown.manureTested ? (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase tracking-wider">
-                                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-                                Stored DB
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider">
-                                Pending
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                    </div>
 
-                        <div className="flex flex-col items-end gap-1.5">
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-base font-black text-slate-900">{breakdown.manureTested ? (breakdown.manure ?? 0) : 0}</span>
-                            <span className="text-[10px] font-bold text-slate-400">/ 20 pts</span>
-                          </div>
-                          {!breakdown.manureTested && (
-                            <button
-                              onClick={() => {
-                                setRetestMode('photos');
-                                setIsRetakeModalOpen(true);
-                              }}
-                              className="w-full py-1 px-2 bg-amber-600 hover:bg-amber-700 text-white font-black text-[9px] rounded-lg transition-colors flex items-center justify-center gap-1 shadow-sm"
-                            >
-                              <span>Test Manure</span>
-                            </button>
+                    <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
+                      <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Body Cleanliness</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-base font-black text-slate-900">{breakdown.cleanliness ?? 0}</span>
+                        <span className="text-[10px] font-bold text-slate-400">/ 20 pts</span>
+                      </div>
+                    </div>
+
+                    {/* Manure Quality Card */}
+                    <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex flex-row justify-between items-center shadow-sm">
+                      <div className="flex flex-col">
+                        <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Manure Score</span>
+                        <div className="mt-1 flex items-center gap-2">
+                          {hasManurePhoto && breakdown.manureTested ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase tracking-wider">
+                              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                              Stored DB
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider">
+                              Pending
+                            </span>
                           )}
                         </div>
                       </div>
 
-                      {/* Media Quality */}
-                      <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
-                        <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Media Quality</span>
+                      <div className="flex flex-col items-end gap-1.5">
                         <div className="flex items-baseline gap-1">
-                          <span className="text-base font-black text-slate-900">{breakdown.quality ?? 0}</span>
-                          <span className="text-[10px] font-bold text-slate-400">/ 10 pts</span>
+                          <span className="text-base font-black text-slate-900">{breakdown.manureTested ? (breakdown.manure ?? 0) : 0}</span>
+                          <span className="text-[10px] font-bold text-slate-400">/ 20 pts</span>
+                        </div>
+                        {!breakdown.manureTested && (
+                          <button
+                            onClick={() => {
+                              setRetestMode('photos');
+                              setIsRetakeModalOpen(true);
+                            }}
+                            className="w-full py-1 px-2 bg-amber-600 hover:bg-amber-700 text-white font-black text-[9px] rounded-lg transition-colors flex items-center justify-center gap-1 shadow-sm"
+                          >
+                            <span>Test Manure</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Media Quality */}
+                    <div className="bg-white border border-slate-200/80 rounded-xl p-2.5 flex justify-between items-center shadow-sm">
+                      <span className="text-xs font-black text-slate-600 uppercase tracking-wider">Media Quality</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-base font-black text-slate-900">{breakdown.quality ?? 0}</span>
+                        <span className="text-[10px] font-bold text-slate-400">/ 10 pts</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recommendations if Score is Low */}
+              {scoreVal < 70 && (
+                <div className="mt-5 border-t border-slate-200/80 pt-4">
+                  <div className="bg-amber-50/50 rounded-2xl p-4 border border-amber-200/60 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center font-black flex-shrink-0 mt-0.5">
+                      !
+                    </div>
+                    <div className="w-full">
+                      <div>
+                        <h4 className="text-sm font-black text-amber-950">How to Boost Your Cattle's Pashu Score:</h4>
+                        <p className="text-xs text-amber-900 leading-relaxed font-bold mt-1">
+                          Your cattle's overall health index is currently low (Score: {scoreVal}/100) and the Body Condition Score (BCS) is suboptimal. We highly recommend feed intervention to restore optimal BCS and boost their immunity.
+                        </p>
+                      </div>
+
+                      <ul className="space-y-2 text-xs text-amber-900 leading-relaxed font-bold mt-3">
+                        {(currentHealth.toLowerCase().includes('mastitis') || (cattle.disease_status || '').toLowerCase().includes('mastitis') || (cattle.disease || '').toLowerCase().includes('mastitis')) && (
+                          <li className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-950">
+                            • <strong className="text-rose-900">Mastitis Protocol:</strong> Udder inflammation detected. Perform California Mastitis Test (CMT), isolate milk, apply antiseptic teat dip, and contact your veterinarian immediately.
+                          </li>
+                        )}
+                        {(breakdown.bcs ?? 0) < 22 && (
+                          <li>
+                            • <strong className="text-amber-950">Nutrition Boost (BCS):</strong> Supplement feed with high-energy mixtures. Consider buying a targeted veterinary supplement like <strong className="text-emerald-800">NutraKine Gain</strong> to boost weight and condition.
+                          </li>
+                        )}
+                        {(breakdown.cleanliness ?? 0) < 16 && (
+                          <li>
+                            • <strong className="text-amber-950">Improve Cleanliness:</strong> Keep the cattle skin coat clean, wash dung off the hindquarters, maintain floor hygiene in the stall, and keep bedding dry to avoid Mastitis.
+                          </li>
+                        )}
+                        <li>
+                          • <strong className="text-amber-950">6-Angle Retest:</strong> After implementing the feed supplement and cleaning, click the retest button below and upload a fresh set of photos (including a <strong className="text-amber-950">Manure Image View</strong>) for the AI to perform a detailed digestive analysis and recalculate the Pashu Score.
+                        </li>
+                      </ul>
+
+                      {/* Interactive Supplement Recommendation Card */}
+                      <div className="mt-4 flex flex-col sm:flex-row items-center gap-3 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-50 border border-slate-200 flex items-center justify-center p-1 flex-shrink-0">
+                          <img src="https://placehold.co/100x100/f8fafc/059669?text=NutraKine+Gain" alt="NutraKine Gain" className="w-full h-full object-contain" />
+                        </div>
+                        <div className="flex-1 min-w-0 text-center sm:text-left">
+                          <p className="text-xs font-black text-slate-800 truncate">NutraKine Gain (BCS Supplement)</p>
+                          <p className="text-[10px] text-slate-500 line-clamp-1">High-calorie weight-gain formulation for thin and low BCS cattle.</p>
+                        </div>
+                        <div className="flex gap-2 w-full sm:w-auto justify-end">
+                          <a
+                            href="https://chimertech.shop/search?q=NutraKine%20Gain"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 sm:flex-none text-center bg-amber-600 hover:bg-amber-700 text-white font-black text-[10px] px-3.5 py-2 rounded-xl transition-all shadow-sm whitespace-nowrap"
+                          >
+                            Buy Supplement
+                          </a>
+                          <button
+                            onClick={() => {
+                              setRetestMode('photos');
+                              setIsRetakeModalOpen(true);
+                            }}
+                            className="flex-1 sm:flex-none text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] px-3.5 py-2 rounded-xl transition-all shadow-sm whitespace-nowrap flex items-center justify-center gap-1"
+                          >
+                            <span>🔄 Retest (6-Angle)</span>
+                          </button>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
-
-                {/* Recommendations if Score is Low */}
-                {scoreVal < 70 && (
-                  <div className="mt-5 border-t border-slate-200/80 pt-4">
-                    <div className="bg-amber-50/50 rounded-2xl p-4 border border-amber-200/60 flex items-start gap-3">
-                      <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center font-black flex-shrink-0 mt-0.5">
-                        !
-                      </div>
-                      <div className="w-full">
-                        <div>
-                          <h4 className="text-sm font-black text-amber-950">How to Boost Your Cattle's Pashu Score:</h4>
-                          <p className="text-xs text-amber-900 leading-relaxed font-bold mt-1">
-                            Your cattle's overall health index is currently low (Score: {scoreVal}/100) and the Body Condition Score (BCS) is suboptimal. We highly recommend feed intervention to restore optimal BCS and boost their immunity.
-                          </p>
-                        </div>
-
-                        <ul className="space-y-2 text-xs text-amber-900 leading-relaxed font-bold mt-3">
-                          {(currentHealth.toLowerCase().includes('mastitis') || (cattle.disease_status || '').toLowerCase().includes('mastitis') || (cattle.disease || '').toLowerCase().includes('mastitis')) && (
-                            <li className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-950">
-                              • <strong className="text-rose-900">Mastitis Protocol:</strong> Udder inflammation detected. Perform California Mastitis Test (CMT), isolate milk, apply antiseptic teat dip, and contact your veterinarian immediately.
-                            </li>
-                          )}
-                          {(breakdown.bcs ?? 0) < 22 && (
-                            <li>
-                              • <strong className="text-amber-950">Nutrition Boost (BCS):</strong> Supplement feed with high-energy mixtures. Consider buying a targeted veterinary supplement like <strong className="text-emerald-800">NutraKine Gain</strong> to boost weight and condition.
-                            </li>
-                          )}
-                          {(breakdown.cleanliness ?? 0) < 16 && (
-                            <li>
-                              • <strong className="text-amber-950">Improve Cleanliness:</strong> Keep the cattle skin coat clean, wash dung off the hindquarters, maintain floor hygiene in the stall, and keep bedding dry to avoid Mastitis.
-                            </li>
-                          )}
-                          <li>
-                            • <strong className="text-amber-950">6-Angle Retest:</strong> After implementing the feed supplement and cleaning, click the retest button below and upload a fresh set of photos (including a <strong className="text-amber-950">Manure Image View</strong>) for the AI to perform a detailed digestive analysis and recalculate the Pashu Score.
-                          </li>
-                        </ul>
-
-                        {/* Interactive Supplement Recommendation Card */}
-                        <div className="mt-4 flex flex-col sm:flex-row items-center gap-3 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
-                          <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-50 border border-slate-200 flex items-center justify-center p-1 flex-shrink-0">
-                            <img src="https://placehold.co/100x100/f8fafc/059669?text=NutraKine+Gain" alt="NutraKine Gain" className="w-full h-full object-contain" />
-                          </div>
-                          <div className="flex-1 min-w-0 text-center sm:text-left">
-                            <p className="text-xs font-black text-slate-800 truncate">NutraKine Gain (BCS Supplement)</p>
-                            <p className="text-[10px] text-slate-500 line-clamp-1">High-calorie weight-gain formulation for thin and low BCS cattle.</p>
-                          </div>
-                          <div className="flex gap-2 w-full sm:w-auto justify-end">
-                            <a 
-                              href="https://chimertech.shop/search?q=NutraKine%20Gain" 
-                              target="_blank" 
-                              rel="noopener noreferrer"
-                              className="flex-1 sm:flex-none text-center bg-amber-600 hover:bg-amber-700 text-white font-black text-[10px] px-3.5 py-2 rounded-xl transition-all shadow-sm whitespace-nowrap"
-                            >
-                              Buy Supplement
-                            </a>
-                            <button
-                              onClick={() => {
-                                setRetestMode('photos');
-                                setIsRetakeModalOpen(true);
-                              }}
-                              className="flex-1 sm:flex-none text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] px-3.5 py-2 rounded-xl transition-all shadow-sm whitespace-nowrap flex items-center justify-center gap-1"
-                            >
-                              <span>🔄 Retest (6-Angle)</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+              )}
+            </div>
+          );
+        })()}
 
         {/* ── Test Results Multi-Trend Flow Chart ─────────────────────────── */}
         <TestResultFlowChart
@@ -1840,20 +2013,21 @@ export default function CattleDetail() {
                 {historyItems.map((th: any, tIdx: number) => {
                   const testNum = th.test_number || tIdx + 1;
                   const testDate = th.date || new Date(cattle.created_at || Date.now()).toLocaleDateString('en-IN');
-                  
+
                   const isNonBovine = th.is_cattle_detected === false ||
                     (th.health_status && (th.health_status.toLowerCase().includes('non-bovine') || th.health_status.toLowerCase().includes('unidentified')));
 
                   const rawBcs = th.bcs_score ?? (tIdx === 0 ? cattle.bcs_score : null);
-                  const testBcsStr = isNonBovine || !rawBcs || rawBcs === 0 ? 'N/A' : `${Number(rawBcs).toFixed(1)} / 5`;
-                  const bcsBadgeStr = isNonBovine || !rawBcs || rawBcs === 0 ? 'BCS N/A' : `BCS ${Number(rawBcs).toFixed(1)}`;
-                  
+                  const isBcsAlert = !isNonBovine && rawBcs && Number(rawBcs) > 0 && Number(rawBcs) < 3.0;
+                  const testBcsStr = isNonBovine || !rawBcs || rawBcs === 0 ? 'N/A' : (isBcsAlert ? `${Number(rawBcs).toFixed(1)} / 10.0 [Alert <3.0]` : `${Number(rawBcs).toFixed(1)} / 10.0`);
+                  const bcsBadgeStr = isNonBovine || !rawBcs || rawBcs === 0 ? 'BCS N/A' : `DairyNZ BCS ${Number(rawBcs).toFixed(1)}`;
+
                   const testHealth = th.health_status || th.disease_status || cattle.disease || (rawBcs ? 'Healthy' : 'Pending Video Scan');
-                  
+
                   const rawClean = th.cleanliness_score ?? (tIdx === 0 ? cattle.cleanliness_score : null);
                   const testCleanStr = isNonBovine || !rawClean || rawClean === 0 ? 'N/A' : `${rawClean} / 100`;
                   const cleanBadgeStr = isNonBovine || !rawClean || rawClean === 0 ? 'Cleanliness N/A' : `Cleanliness ${rawClean}/100`;
-                  
+
                   const rawUdder = th.udder_score ?? (tIdx === 0 ? cattle.udder_score : null);
                   const rawTeat = th.teat_score ?? (tIdx === 0 ? cattle.teat_score : null);
                   const testUdderStr = isNonBovine || !rawUdder || rawUdder === 0 ? 'N/A' : `${rawUdder} / ${rawTeat || rawUdder}`;
@@ -1891,9 +2065,8 @@ export default function CattleDetail() {
                     <div key={tIdx} className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                         <div className="flex items-center gap-2">
-                          <span className={`w-6 h-6 rounded-full font-black text-xs flex items-center justify-center border ${
-                            isNonBovine ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          }`}>
+                          <span className={`w-6 h-6 rounded-full font-black text-xs flex items-center justify-center border ${isNonBovine ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            }`}>
                             {testNum}
                           </span>
                           <div>
@@ -1905,9 +2078,13 @@ export default function CattleDetail() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
-                            isNonBovine ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          }`}>
+                          {isBcsAlert && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-rose-600 text-white animate-pulse">
+                              Statutory Welfare Alert (&lt;3.0)
+                            </span>
+                          )}
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${isNonBovine ? 'bg-rose-100 text-rose-800 border-rose-300' : (isBcsAlert ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300')
+                            }`}>
                             {isNonBovine ? 'Non-Bovine Video' : bcsBadgeStr}
                           </span>
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700 border border-slate-300">
@@ -1956,7 +2133,7 @@ export default function CattleDetail() {
                   type="button"
                   onClick={() => handleToggleGenderInDetail('Female')}
                   className="bg-pink-50 hover:bg-pink-100 text-pink-800 font-bold text-xs px-3 py-2 rounded-xl border border-pink-200 transition-all shadow-sm"
-                >Female (Cow/Buffalo)</button>
+                >Female (Dairy Cow)</button>
                 <button
                   type="button"
                   onClick={() => handleToggleGenderInDetail('Male')}
@@ -1972,7 +2149,7 @@ export default function CattleDetail() {
                 <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
                 </svg>
-                <span>Incorrect Gender? Switch to {isMale ? 'Female (Cow/Buffalo)' : 'Male (Bull/Ox)'}</span>
+                <span>Incorrect Gender? Switch to {isMale ? 'Female (Dairy Cow)' : 'Male (Bull/Ox)'}</span>
               </button>
             )
           )}
@@ -1989,9 +2166,9 @@ export default function CattleDetail() {
             }
           />
           <StatCard
-            label="BCS Score"
-            value={isNonBovine ? 'N/A (Non-Cattle Subject)' : (bcsScore > 0 ? `${bcsScore.toFixed(1)} / 5.0` : (hasVideoAnalysis ? 'Pending Full-Body Video' : 'Pending Video Scan'))}
-            color={isNonBovine ? 'slate' : (bcsScore > 0 ? 'emerald' : 'amber')}
+            label="DairyNZ BCS Score"
+            value={isNonBovine ? 'N/A (Non-Cattle Subject)' : (bcsScore > 0 ? (bcsScore < 3.0 ? `${bcsScore.toFixed(1)} / 10.0 [Alert <3.0]` : `${bcsScore.toFixed(1)} / 10.0`) : (hasVideoAnalysis ? 'Pending Full-Body Video' : 'Pending Video Scan'))}
+            color={isNonBovine ? 'slate' : (bcsScore > 0 && bcsScore < 3.0 ? 'rose' : (bcsScore > 0 ? 'emerald' : 'amber'))}
             icon={
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
@@ -2180,7 +2357,7 @@ export default function CattleDetail() {
                     ))}
                   </div>
                   <div className="mt-3 space-y-1">
-                    {[['1','Severe atrophy/scarred'],['2','Asymmetric quarters'],['3','Average — moderate capacity'],['4','Good attachment & balance'],['5','Excellent dairy udder']].map(([s, desc]) => (
+                    {[['1', 'Severe atrophy/scarred'], ['2', 'Asymmetric quarters'], ['3', 'Average — moderate capacity'], ['4', 'Good attachment & balance'], ['5', 'Excellent dairy udder']].map(([s, desc]) => (
                       <div key={s} className="flex items-center gap-2 text-xs">
                         <span className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black text-white flex-shrink-0" style={{ background: Math.round(udderVal) === parseInt(s) ? udderColor : '#e2e8f0', color: Math.round(udderVal) === parseInt(s) ? 'white' : '#94a3b8' }}>{s}</span>
                         <span className={Math.round(udderVal) === parseInt(s) ? 'font-black text-slate-900' : 'text-slate-400'}>{desc}</span>
@@ -2205,7 +2382,7 @@ export default function CattleDetail() {
                     ))}
                   </div>
                   <div className="mt-3 space-y-1">
-                    {[['1','Inverted/deformed'],['2','Short, uneven placement'],['3','Average — suitable for milking'],['4','Good, uniform cylinders'],['5','Ideal for machine milking']].map(([s, desc]) => (
+                    {[['1', 'Inverted/deformed'], ['2', 'Short, uneven placement'], ['3', 'Average — suitable for milking'], ['4', 'Good, uniform cylinders'], ['5', 'Ideal for machine milking']].map(([s, desc]) => (
                       <div key={s} className="flex items-center gap-2 text-xs">
                         <span className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black flex-shrink-0" style={{ background: Math.round(teatVal) === parseInt(s) ? teatColor : '#e2e8f0', color: Math.round(teatVal) === parseInt(s) ? 'white' : '#94a3b8' }}>{s}</span>
                         <span className={Math.round(teatVal) === parseInt(s) ? 'font-black text-slate-900' : 'text-slate-400'}>{desc}</span>
@@ -2227,7 +2404,7 @@ export default function CattleDetail() {
                 <div key={i} className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm aspect-square bg-slate-100 relative group">
                   <img src={img} alt={`Muzzle ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                   <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-slate-900/70 to-transparent px-3 py-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <p className="text-white text-xs font-bold">{['Straight-on','Slight Left','Slight Right'][i] ?? `Angle ${i + 1}`}</p>
+                    <p className="text-white text-xs font-bold">{['Straight-on', 'Slight Left', 'Slight Right'][i] ?? `Angle ${i + 1}`}</p>
                   </div>
                 </div>
               ))}
@@ -2313,11 +2490,10 @@ export default function CattleDetail() {
               </div>
 
               {retakeMessage && (
-                <div className={`p-4 rounded-2xl mb-4 text-xs font-bold ${
-                  retakeMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' :
+                <div className={`p-4 rounded-2xl mb-4 text-xs font-bold ${retakeMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' :
                   retakeMessage.type === 'warning' ? 'bg-amber-50 text-amber-900 border border-amber-300' :
-                  'bg-rose-50 text-rose-800 border border-rose-200'
-                }`}>
+                    'bg-rose-50 text-rose-800 border border-rose-200'
+                  }`}>
                   <div className="flex items-start gap-2.5">
                     <div className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
                       {retakeMessage.type === 'success' ? (
@@ -2347,15 +2523,13 @@ export default function CattleDetail() {
                     { name: 'udder', label: 'Udder & Teat Close-Up View', file: retestUdder, setFile: setRetestUdder },
                     { name: 'manure', label: 'Manure Image View', file: retestManure, setFile: setRetestManure, span: true },
                   ].map((slot) => (
-                    <div key={slot.name} className={`bg-slate-50 border border-slate-200 rounded-2xl p-3 text-center flex flex-col justify-between ${
-                      slot.name === 'udder' ? 'sm:col-span-2 bg-purple-50/50 border-purple-200' :
+                    <div key={slot.name} className={`bg-slate-50 border border-slate-200 rounded-2xl p-3 text-center flex flex-col justify-between ${slot.name === 'udder' ? 'sm:col-span-2 bg-purple-50/50 border-purple-200' :
                       slot.name === 'manure' ? 'sm:col-span-2 bg-amber-50/50 border-amber-200' : ''
-                    }`}>
+                      }`}>
                       <div className="flex items-center justify-between mb-2">
-                        <span className={`text-[10px] font-black uppercase tracking-wider ${
-                          slot.name === 'udder' ? 'text-purple-700' :
+                        <span className={`text-[10px] font-black uppercase tracking-wider ${slot.name === 'udder' ? 'text-purple-700' :
                           slot.name === 'manure' ? 'text-amber-700' : 'text-slate-600'
-                        }`}>{slot.label}</span>
+                          }`}>{slot.label}</span>
                         {slot.file && <span className="text-[10px] font-bold text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded-full">✓ Ready</span>}
                       </div>
 

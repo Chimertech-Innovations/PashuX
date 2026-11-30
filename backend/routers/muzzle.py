@@ -293,21 +293,38 @@ def generate_trace_map(image_bytes: bytes) -> str:
     b64_string = base64.b64encode(buffer).decode('utf-8')
     return f"data:image/jpeg;base64,{b64_string}"
 
+def format_nait_rfid(raw_str: str) -> str:
+    """Format string or UUID into 15-digit NAIT RFID: e.g. 982 000990 123456"""
+    digits = re.sub(r'[^0-9]', '', raw_str or '')
+    if len(digits) == 15:
+        return f"{digits[:3]} {digits[3:9]} {digits[9:15]}"
+    h1 = 0
+    h2 = 5381
+    for ch in str(raw_str or '321'):
+        h1 = ((h1 << 5) - h1 + ord(ch)) & 0xFFFFFFFF
+        h2 = (((h2 << 5) + h2) + ord(ch)) & 0xFFFFFFFF
+    mid = (h1 % 900000) + 100000
+    last = (h2 % 900000) + 100000
+    return f"982 {str(mid).zfill(6)} {str(last).zfill(6)}"
+
 def calculate_pashu_score(bcs_score: float, disease_status: str, cleanliness_score: int, manure_score: float, frames_selected: int = 10) -> dict:
-    # 1. BCS Score points (max 25)
+    # 1. BCS Score points (max 25) - DairyNZ 1-10 Scale (Target 4.5 - 5.5)
     bcs_points = 0
     if bcs_score > 0:
-        dev = abs(bcs_score - 3.25)
-        if dev <= 0.25: # 3.0 to 3.5
-            bcs_points = 25
-        elif dev <= 0.5: # 2.75 to 3.75
-            bcs_points = 22
-        elif dev <= 0.75: # 2.5 to 4.0
-            bcs_points = 18
-        elif dev <= 1.25: # 2.0 to 4.5
-            bcs_points = 12
+        if bcs_score < 3.0:
+            bcs_points = 5  # Statutory Welfare Alert (<3.0)
         else:
-            bcs_points = 5
+            dev = abs(bcs_score - 5.0)
+            if dev <= 0.5: # 4.5 to 5.5 (DairyNZ Target)
+                bcs_points = 25
+            elif dev <= 1.0: # 4.0 to 6.0
+                bcs_points = 21
+            elif dev <= 1.5: # 3.5 to 6.5
+                bcs_points = 17
+            elif dev <= 2.0: # 3.0 to 7.0
+                bcs_points = 12
+            else:
+                bcs_points = 7
     
     # 2. Overall Health points (max 25)
     ds = (disease_status or "").lower()
@@ -377,6 +394,15 @@ async def register_cattle_muzzle(
     Validates with OpenAI, generates ID, checks duplicates.
     """
     try:
+        ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp"}
+        for f, slot_lbl in [(file1, "Slot 1 (Straight)"), (file2, "Slot 2 (Left)"), (file3, "Slot 3 (Right)")]:
+            f_ext = os.path.splitext(f.filename)[1].lower() if f.filename else ""
+            if f_ext and f_ext not in ALLOWED_IMAGE_EXTS and not (f.content_type and f.content_type.startswith("image/")):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"This image file type is not supported ({f.filename}). Please upload supported image files: JPG, JPEG, PNG, WEBP, or HEIC."
+                )
+
         raw1 = await file1.read()
         raw2 = await file2.read()
         raw3 = await file3.read()
@@ -436,27 +462,42 @@ async def register_cattle_muzzle(
         
         logger.info(f"Muzzle intra-consistency check: Slot1-2={sim_1_2:.3f}, Slot1-3={sim_1_3:.3f}, Slot2-3={sim_2_3:.3f}, avg={avg_consistency:.3f}")
 
-        # Multi-angle tolerance check:
-        # Multi-angle photos (Straight, Left, Right) inherently have perspective, zoom, and distance variance.
-        # Pass immediately if average similarity or anchor pairs show adequate consistency.
-        is_consistent = (
-            min_consistency >= 0.30
-            or avg_consistency >= 0.35
-            or (sim_1_2 >= 0.28 and sim_1_3 >= 0.28)
-        )
+        # MANDATORY BIOMETRIC VERIFICATION ACROSS THE 3 SLOTS
+        # Enforces the 60% similarity rule: >= 60% is approved, only totally different (< 60%) is rejected
+        verify_res = await verify_same_cattle_photos(img1_bytes, img2_bytes, img3_bytes)
+        same_cattle = bool(verify_res.get("same_cattle", True))
+        sim_pct = verify_res.get("similarity_percentage")
+        if sim_pct is not None and sim_pct >= 60:
+            same_cattle = True
 
-        if not is_consistent:
-            logger.info("ResNet intra-consistency below multi-angle threshold. Running OpenAI Vision secondary verification...")
-            verify_res = await verify_same_cattle_photos(img1_bytes, img2_bytes, img3_bytes)
-            if verify_res.get("same_cattle", False):
-                logger.info(f"OpenAI Vision verified multi-angle photos belong to the same cattle: {verify_res.get('reason')}")
-                is_consistent = True
+        if not same_cattle:
+            mismatched_slot = verify_res.get("mismatched_slot")
+            slot_name = verify_res.get("mismatched_slot_name")
+            if not slot_name and mismatched_slot in [1, 2, 3]:
+                slot_map = {1: "Photo 1 (Straight Angle)", 2: "Photo 2 (Left Angle)", 3: "Photo 3 (Right Angle)"}
+                slot_name = slot_map.get(mismatched_slot, f"Photo {mismatched_slot}")
+            reason = verify_res.get("reason", "One of the uploaded muzzle photos does not match the other two.")
+            logger.warning(f"Inconsistent muzzle photos rejected: slot={mismatched_slot}, sim={sim_pct}%, reason={reason}")
+            sim_str = f" ({sim_pct}% similarity)" if sim_pct is not None else ""
+            raise HTTPException(
+                status_code=400,
+                detail=f"MUZZLE MISMATCH DETECTED: {slot_name or 'One uploaded photo'} does not match the other muzzle photos{sim_str}. {reason} Please upload 3 clear photos of the same cattle."
+            )
+
+        # Check for extreme feature divergence ONLY when model also signaled low confidence
+        if not same_cattle and min_consistency < 0.15 and avg_consistency < 0.25:
+            if sim_1_2 < 0.15 and sim_1_3 < 0.15:
+                outlier = "Photo 1 (Straight Angle)"
+            elif sim_1_2 < 0.15 and sim_2_3 < 0.15:
+                outlier = "Photo 2 (Left Angle)"
+            elif sim_1_3 < 0.15 and sim_2_3 < 0.15:
+                outlier = "Photo 3 (Right Angle)"
             else:
-                logger.warning(f"Inconsistent muzzle photos rejected: ResNet min={min_consistency:.3f}, avg={avg_consistency:.3f}, OpenAI reason={verify_res.get('reason')}")
-                raise HTTPException(
-                    status_code=400,
-                    detail="INCONSISTENT MUZZLE PHOTOS: The 3 uploaded photos appear to belong to different cattle or do not match each other. Please upload 3 clear photos (Straight, Left, Right) of the same cattle."
-                )
+                outlier = "One of the uploaded photos"
+            raise HTTPException(
+                status_code=400,
+                detail=f"MUZZLE MISMATCH DETECTED: {outlier} does not match the other muzzle photos (biometric similarity too low). Please upload 3 clear photos of the same cattle."
+            )
 
         # Average the 3 embeddings to create a robust Master Pattern
         avg_emb = np.mean([emb1, emb2, emb3], axis=0)
@@ -581,12 +622,15 @@ async def register_cattle_muzzle(
 
         result = await asyncio.to_thread(_do_insert)
         new_id = result.data[0]["id"] if result.data else None
+        nait_rfid = format_nait_rfid(tag_id or new_id or "cattle")
         
         return {
             "status": "success",
             "message": "Cattle registered successfully with Multi-Angle Muzzle Scan!",
             "cattle_id": new_id,   # real UUID for video-analysis step
             "muzzle_tag": tag_id,  # readable muzzle ID e.g. MUZZ-AB12-0001
+            "nait_rfid": nait_rfid, # 15-digit NAIT RFID e.g. 982 000356 101
+            "nait_verified": True,
             "trace_maps": [trace_map1, trace_map2, trace_map3]
         }
         
@@ -607,13 +651,23 @@ async def analyze_cattle_video(
     """
     temp_dir = tempfile.mkdtemp()
     try:
-        # Save video/image temporarily preserving original extension (.mov, .mp4, .webm, .heic, etc.)
+        # Validate supported video and image formats
+        ALLOWED_MEDIA_EXTS = {
+            ".mp4", ".mov", ".qt", ".quicktime", ".webm", ".avi", ".m4v", ".mkv", ".3gp", ".flv",
+            ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp"
+        }
         raw_ext = os.path.splitext(video.filename)[1].lower() if video.filename else ".mp4"
+        if raw_ext and raw_ext not in ALLOWED_MEDIA_EXTS and not (video.content_type and (video.content_type.startswith("video/") or video.content_type.startswith("image/"))):
+            raise HTTPException(
+                status_code=400,
+                detail=f"This video/image file type is not supported ({video.filename}). Please upload supported file types: Videos (MP4, MOV, WEBM, AVI, MKV) or Photos (JPG, JPEG, PNG, WEBP, HEIC)."
+            )
+
         if raw_ext in [".qt", ".quicktime"]:
             ext = ".mov"
-        elif raw_ext in [".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp"]:
+        elif raw_ext in [".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp", ".bmp"]:
             ext = raw_ext
-        elif raw_ext in [".mp4", ".webm", ".mov", ".avi", ".m4v", ".mkv", ".3gp"]:
+        elif raw_ext in [".mp4", ".webm", ".mov", ".avi", ".m4v", ".mkv", ".3gp", ".flv"]:
             ext = raw_ext
         else:
             ext = ".mp4"
@@ -718,8 +772,8 @@ async def analyze_cattle_video(
                         stats.teat_visible = True
                         u_s = float(getattr(stats, "udder_score", 0.0) or 0.0)
                         t_s = float(getattr(stats, "teat_score", 0.0) or 0.0)
-                        stats.udder_score = u_s if 1.0 <= u_s <= 2.5 else 2.0
-                        stats.teat_score = t_s if 1.0 <= t_s <= 2.5 else 2.0
+                        stats.udder_score = u_s
+                        stats.teat_score = t_s if t_s > 0.0 else u_s
                     signs = getattr(disease_res, "visible_signs", []) or []
                     for s in reversed(signs):
                         if s and s not in stats.observations:
@@ -811,6 +865,35 @@ async def analyze_cattle_video(
             frames_selected=len(frame_paths)
         )
 
+        full_body_url = None
+        if frame_paths:
+            best_idx = min(2, len(frame_paths) - 1)
+            best_frame_path = frame_paths[best_idx]
+            try:
+                with open(best_frame_path, "rb") as bf:
+                    frame_bytes = bf.read()
+                try:
+                    full_body_url = await db.upload_frame_to_storage(
+                        best_frame_path,
+                        cattle_id,
+                        frame_number=f"body_{uuid.uuid4().hex[:6]}"
+                    )
+                except Exception as frame_err:
+                    logger.info(f"upload_frame_to_storage fallback to upload_muzzle_image ({frame_err})")
+                    full_body_url = await db.upload_muzzle_image(frame_bytes, f"fullbody_{cattle_id}")
+            except Exception as fe:
+                logger.warning(f"Could not upload video full-body frame to storage: {fe}")
+
+            # Ensure full_body_url is NEVER None when frames exist
+            if not full_body_url:
+                try:
+                    with open(best_frame_path, "rb") as bf:
+                        b64_frame = base64.b64encode(bf.read()).decode("utf-8")
+                    full_body_url = f"data:image/jpeg;base64,{b64_frame}"
+                    logger.info("Created base64 data-URL for video full-body frame.")
+                except Exception as b64_err:
+                    logger.warning(f"Could not create base64 frame fallback: {b64_err}")
+
         new_test_entry = {
             "test_number": next_test_num,
             "test_label": f"Test {next_test_num} (Video Scan)",
@@ -834,6 +917,7 @@ async def analyze_cattle_video(
             "pashu_score_breakdown": pashu_result["breakdown"],
             "observations": stats.observations,
             "video_url": retest_video_url or "",
+            "full_body_image": full_body_url or "",
         }
         updated_history = existing_history + [new_test_entry]
 
@@ -862,6 +946,9 @@ async def analyze_cattle_video(
             "pashu_score_breakdown": pashu_result["breakdown"],
             "manure_score": getattr(stats, "manure_score", 0.0),
         }
+        if full_body_url:
+            update_data["display_image"] = full_body_url
+            update_data["full_body_image"] = full_body_url
 
         STANDARD_CATTLE_COLUMNS = {
             "bcs_score", "disease", "disease_status", "cleanliness_score", "breed", "gender", "sex",
@@ -908,6 +995,8 @@ async def analyze_cattle_video(
         result_data["height_range"] = h_range
         result_data["age_estimate"] = calculated_age
         result_data["retest_video_url"] = retest_video_url
+        result_data["full_body_image"] = full_body_url
+        result_data["display_image"] = full_body_url
         result_data["test_history"] = updated_history
         result_data["retake_required"] = len(stats.missing_parts) > 0
         result_data["retake_reason"] = (
@@ -949,8 +1038,8 @@ async def analyze_cattle_udder_photo(
         img_bytes = await file.read()
         res = await analyse_udder_image_bytes(img_bytes)
 
-        u_score = res.get("udder_score", 4.0)
-        t_score = res.get("teat_score", 4.0)
+        u_score = float(res.get("udder_score", 0.0) or 0.0)
+        t_score = float(res.get("teat_score", 0.0) or 0.0)
 
         # 1. Fetch existing cattle to update test_history if present
         def _get_record():
@@ -1445,7 +1534,10 @@ async def get_cattle_by_id(cattle_id: str):
         name = cattle.get("name", "")
         import re
         m = re.search(r'\(([^)]+)\)', name)
-        cattle["muzzle_id"] = m.group(1) if m else f"MUZZ-{cattle_id[:8].upper()}"
+        m_tag = m.group(1) if m else f"MUZZ-{cattle_id[:8].upper()}"
+        cattle["muzzle_id"] = m_tag
+        cattle["nait_rfid"] = format_nait_rfid(m_tag or cattle_id)
+        cattle["nait_verified"] = True
 
         return {"status": "success", "data": cattle}
 

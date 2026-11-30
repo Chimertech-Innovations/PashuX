@@ -7,6 +7,7 @@ import AIDisclaimerFooter from '@/components/ui/AIDisclaimerFooter';
 import AngleCameraModal from '@/components/ui/AngleCameraModal';
 import LiveVideoRecorderModal from '@/components/ui/LiveVideoRecorderModal';
 import { compressImage } from '@/utils/imageCompressor';
+import { formatNaitRfid, isCowTreated, MILK_WITHHOLDING_NOTICE } from '@/utils/naitRfid';
 import { useLanguage } from '@/contexts/LanguageContext';
 import muzzleWireframeBanner from '@/assets/muzzle_wireframe_banner.png';
 import muzzleStraightGuide from '@/assets/muzzle_straight_guide.png';
@@ -18,20 +19,20 @@ export default function FarmManagement() {
   const { user, loading: authLoading } = useAuth();
   const { t, translateOutput } = useLanguage();
   const navigate = useNavigate();
-  
+
   const [name, setName] = useState('');
   const [gender, setGender] = useState<'Female' | 'Male'>('Female');
-  
+
   const [file1, setFile1] = useState<File | null>(null);
   const [file2, setFile2] = useState<File | null>(null);
   const [file3, setFile3] = useState<File | null>(null);
   const [preview1, setPreview1] = useState<string | null>(null);
   const [preview2, setPreview2] = useState<string | null>(null);
   const [preview3, setPreview3] = useState<string | null>(null);
-  
+
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
-  
+
   // Wizard state
   const [step, setStep] = useState<1 | 2 | 3>(() => {
     const saved = localStorage.getItem('muzzle_register_step');
@@ -82,9 +83,9 @@ export default function FarmManagement() {
       });
       setMessage({ type: 'success', text: `Cattle gender updated to ${newGender}!` });
       fetchCattle();
-    } catch (err) {}
+    } catch (err) { }
   };
-  
+
   // Video state
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState<string | null>(null);
@@ -313,41 +314,57 @@ export default function FarmManagement() {
     }
   };
 
+  const SUPPORTED_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.bmp'];
+  const SUPPORTED_VIDEO_EXTS = ['.mp4', '.mov', '.quicktime', '.webm', '.avi', '.m4v', '.mkv', '.3gp', '.flv'];
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, slot: number) => {
     if (e.target.files && e.target.files[0]) {
       const rawFile = e.target.files[0];
-      const selectedFile = await compressImage(rawFile);
-      const previewUrl = URL.createObjectURL(selectedFile);
-      
-      if (slot === 1) {
-        setFile1(selectedFile);
-        setPreview1(previewUrl);
-      } else if (slot === 2) {
-        setFile2(selectedFile);
-        setPreview2(previewUrl);
-      } else if (slot === 3) {
-        setFile3(selectedFile);
-        setPreview3(previewUrl);
+      const isImg = SUPPORTED_IMAGE_EXTS.some(ext => rawFile.name.toLowerCase().endsWith(ext)) || rawFile.type.startsWith('image/');
+      if (!isImg) {
+        setMessage({
+          type: 'error',
+          text: `This image file type is not supported (${rawFile.name}). Please upload supported image files: JPG, JPEG, PNG, WEBP, or HEIC.`
+        });
+        e.target.value = '';
+        return;
       }
-      setMessage(null);
+      try {
+        const selectedFile = await compressImage(rawFile);
+        const previewUrl = URL.createObjectURL(selectedFile);
+
+        if (slot === 1) {
+          setFile1(selectedFile);
+          setPreview1(previewUrl);
+        } else if (slot === 2) {
+          setFile2(selectedFile);
+          setPreview2(previewUrl);
+        } else if (slot === 3) {
+          setFile3(selectedFile);
+          setPreview3(previewUrl);
+        }
+        setMessage(null);
+      } catch (err: any) {
+        setMessage({ type: 'error', text: `Failed to process image: ${err.message}` });
+      }
     }
   };
 
   const removeFile = (slot: number) => {
-    if (slot === 1) { 
-        setFile1(null); setPreview1(null); 
-        if (fileInputRefCamera1.current) fileInputRefCamera1.current.value = '';
-        if (fileInputRefGallery1.current) fileInputRefGallery1.current.value = '';
+    if (slot === 1) {
+      setFile1(null); setPreview1(null);
+      if (fileInputRefCamera1.current) fileInputRefCamera1.current.value = '';
+      if (fileInputRefGallery1.current) fileInputRefGallery1.current.value = '';
     }
-    if (slot === 2) { 
-        setFile2(null); setPreview2(null); 
-        if (fileInputRefCamera2.current) fileInputRefCamera2.current.value = '';
-        if (fileInputRefGallery2.current) fileInputRefGallery2.current.value = '';
+    if (slot === 2) {
+      setFile2(null); setPreview2(null);
+      if (fileInputRefCamera2.current) fileInputRefCamera2.current.value = '';
+      if (fileInputRefGallery2.current) fileInputRefGallery2.current.value = '';
     }
-    if (slot === 3) { 
-        setFile3(null); setPreview3(null); 
-        if (fileInputRefCamera3.current) fileInputRefCamera3.current.value = '';
-        if (fileInputRefGallery3.current) fileInputRefGallery3.current.value = '';
+    if (slot === 3) {
+      setFile3(null); setPreview3(null);
+      if (fileInputRefCamera3.current) fileInputRefCamera3.current.value = '';
+      if (fileInputRefGallery3.current) fileInputRefGallery3.current.value = '';
     }
   };
 
@@ -386,8 +403,8 @@ export default function FarmManagement() {
         }
         fetchCattle();
         setTimeout(() => {
-            setStep(2);
-            setMessage(null);
+          setStep(2);
+          setMessage(null);
         }, 1500);
       } else {
         setMessage({ type: 'error', text: data?.detail || `Registration failed (HTTP ${res.status})` });
@@ -426,57 +443,69 @@ export default function FarmManagement() {
   };
 
   const handleVideoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files && e.target.files[0]) {
-          const file = e.target.files[0];
-          const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|bmp)$/i.test(file.name);
-          if (isImg) {
-              try {
-                  const compressed = await compressImage(file);
-                  setVideoFile(compressed);
-                  setVideoPreview(URL.createObjectURL(compressed));
-              } catch {
-                  setVideoFile(file);
-                  setVideoPreview(URL.createObjectURL(file));
-              }
-          } else {
-              setVideoFile(file);
-              setVideoPreview(URL.createObjectURL(file));
-          }
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      const isImg = SUPPORTED_IMAGE_EXTS.some(ext => file.name.toLowerCase().endsWith(ext)) || file.type.startsWith('image/');
+      const isVid = SUPPORTED_VIDEO_EXTS.some(ext => file.name.toLowerCase().endsWith(ext)) || file.type.startsWith('video/');
+
+      if (!isImg && !isVid) {
+        setMessage({
+          type: 'error',
+          text: `This file type is not supported (${file.name}). Please upload supported file types: Videos (MP4, MOV, WEBM, AVI) or Photos (JPG, JPEG, PNG, WEBP, HEIC).`
+        });
+        e.target.value = '';
+        return;
       }
+
+      if (isImg) {
+        try {
+          const compressed = await compressImage(file);
+          setVideoFile(compressed);
+          setVideoPreview(URL.createObjectURL(compressed));
+        } catch {
+          setVideoFile(file);
+          setVideoPreview(URL.createObjectURL(file));
+        }
+      } else {
+        setVideoFile(file);
+        setVideoPreview(URL.createObjectURL(file));
+      }
+      setMessage(null);
+    }
   };
 
   const handleVideoSubmit = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!videoFile || !currentCattleId) return;
+    e.preventDefault();
+    if (!videoFile || !currentCattleId) return;
 
-      setLoading(true);
-      setMessage({ type: 'success', text: 'Processing video... this may take 15-45 seconds.' });
+    setLoading(true);
+    setMessage({ type: 'success', text: 'Processing video... this may take 15-45 seconds.' });
 
-      const formData = new FormData();
-      formData.append('video', videoFile);
+    const formData = new FormData();
+    formData.append('video', videoFile);
 
-      try {
-          const res = await fetch(`${BASE_URL}/api/muzzle/${currentCattleId}/video-analysis`, {
-              method: 'POST',
-              body: formData
-          });
-          const data = await res.json().catch(() => null);
-          if (res.ok && data) {
-              setMessage({ type: 'success', text: 'Video analysis complete! Cattle profile updated.' });
-              setVideoStats(data.data);
-              fetchCattle();
-              setTimeout(() => {
-                  setStep(3);
-                  setMessage(null);
-              }, 1000);
-          } else {
-              setMessage({ type: 'error', text: data?.detail || `Analysis failed (HTTP ${res.status})` });
-          }
-      } catch (err: any) {
-          setMessage({ type: 'error', text: `Connection error: ${err.message || 'Network error connecting to backend.'}` });
-      } finally {
-          setLoading(false);
+    try {
+      const res = await fetch(`${BASE_URL}/api/muzzle/${currentCattleId}/video-analysis`, {
+        method: 'POST',
+        body: formData
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
+        setMessage({ type: 'success', text: 'Video analysis complete! Cattle profile updated.' });
+        setVideoStats(data.data);
+        fetchCattle();
+        setTimeout(() => {
+          setStep(3);
+          setMessage(null);
+        }, 1000);
+      } else {
+        setMessage({ type: 'error', text: data?.detail || `Analysis failed (HTTP ${res.status})` });
       }
+    } catch (err: any) {
+      setMessage({ type: 'error', text: `Connection error: ${err.message || 'Network error connecting to backend.'}` });
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (authLoading) {
@@ -503,35 +532,35 @@ export default function FarmManagement() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                 </svg>
                 <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">{t('farm_user_id', 'User ID')}:</span>
-                <span className="font-mono font-black text-xs text-emerald-600">USR-{user.id.replace(/-/g,'').substring(0,8).toUpperCase()}</span>
+                <span className="font-mono font-black text-xs text-emerald-600">USR-{user.id.replace(/-/g, '').substring(0, 8).toUpperCase()}</span>
               </div>
             )}
           </div>
           <div className="relative w-full sm:w-48 h-20 flex-shrink-0 flex items-center justify-end">
-            <img 
-              src={muzzleWireframeBanner} 
-              alt="AI Muzzle Wireframe Scan" 
-              className="max-h-24 sm:max-h-28 object-contain filter drop-shadow-sm select-none pointer-events-none" 
+            <img
+              src={muzzleWireframeBanner}
+              alt="AI Muzzle Wireframe Scan"
+              className="max-h-24 sm:max-h-28 object-contain filter drop-shadow-sm select-none pointer-events-none"
             />
           </div>
         </div>
 
         {/* WIZARD PROGRESS */}
         <div className="flex items-center justify-center gap-4 mb-8">
-            <div className={`flex items-center gap-2 ${step >= 1 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 1 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>1</div>
-                <span className="font-bold text-sm">{t('farm_step_muzzle', 'Muzzle Scan')}</span>
-            </div>
-            <div className={`w-16 h-1 rounded-full ${step >= 2 ? 'bg-emerald-500' : 'bg-slate-200'}`}></div>
-            <div className={`flex items-center gap-2 ${step >= 2 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 2 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>2</div>
-                <span className="font-bold text-sm">{t('farm_step_video', 'Video Analysis')}</span>
-            </div>
-            <div className={`w-16 h-1 rounded-full ${step >= 3 ? 'bg-emerald-500' : 'bg-slate-200'}`}></div>
-            <div className={`flex items-center gap-2 ${step >= 3 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 3 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>3</div>
-                <span className="font-bold text-sm">{t('farm_step_results', 'Results')}</span>
-            </div>
+          <div className={`flex items-center gap-2 ${step >= 1 ? 'text-emerald-600' : 'text-slate-400'}`}>
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 1 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>1</div>
+            <span className="font-bold text-sm">{t('farm_step_muzzle', 'Muzzle Scan')}</span>
+          </div>
+          <div className={`w-16 h-1 rounded-full ${step >= 2 ? 'bg-emerald-500' : 'bg-slate-200'}`}></div>
+          <div className={`flex items-center gap-2 ${step >= 2 ? 'text-emerald-600' : 'text-slate-400'}`}>
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 2 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>2</div>
+            <span className="font-bold text-sm">{t('farm_step_video', 'Video Analysis')}</span>
+          </div>
+          <div className={`w-16 h-1 rounded-full ${step >= 3 ? 'bg-emerald-500' : 'bg-slate-200'}`}></div>
+          <div className={`flex items-center gap-2 ${step >= 3 ? 'text-emerald-600' : 'text-slate-400'}`}>
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold border-2 ${step >= 3 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-300'}`}>3</div>
+            <span className="font-bold text-sm">{t('farm_step_results', 'Results')}</span>
+          </div>
         </div>
 
         {/* REGISTRATION WIZARD STAGE */}
@@ -540,7 +569,7 @@ export default function FarmManagement() {
             {/* Left Card: Form (Full width, centered) */}
             <div className="bg-white/95 backdrop-blur-md rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/50 border border-slate-100 relative overflow-hidden">
               <div className="absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-600" />
-              
+
               <form onSubmit={handleSubmit} className="space-y-8">
                 <div className="space-y-2.5 max-w-md">
                   <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
@@ -549,12 +578,12 @@ export default function FarmManagement() {
                     </svg>
                     <span>{t('farm_cattle_name_tag', 'Cattle Name / Tag')}</span>
                   </label>
-                  <input 
-                    type="text" 
-                    value={name} 
+                  <input
+                    type="text"
+                    value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
-                    className="w-full border border-slate-200 rounded-xl px-5 py-4 text-sm text-slate-900 bg-white placeholder:text-slate-400 outline-none transition-all duration-300 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 font-bold shadow-inner" 
+                    className="w-full border border-slate-200 rounded-xl px-5 py-4 text-sm text-slate-900 bg-white placeholder:text-slate-400 outline-none transition-all duration-300 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 font-bold shadow-inner"
                     placeholder={t('farm_cattle_name_placeholder', 'e.g. Bessie or Tag #102')}
                     disabled={loading}
                   />
@@ -571,12 +600,11 @@ export default function FarmManagement() {
                     </label>
                     <p className="text-xs text-slate-400 font-bold mt-1.5 leading-relaxed">{t('reg_multi_angle_desc', 'Upload three clear photos to generate a robust 3D biometric profile.')}</p>
                   </div>
-                  
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
                     {/* Slot 1 */}
-                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${
-                      preview1 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
-                    }`}>
+                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${preview1 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
+                      }`}>
                       {preview1 ? (
                         <div className="flex flex-col items-center justify-between h-full w-full">
                           <div className="relative w-full h-44 flex items-center justify-center bg-slate-900 rounded-xl overflow-hidden shadow-md">
@@ -587,12 +615,12 @@ export default function FarmManagement() {
                               className={`max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105 ${loading ? 'opacity-50' : ''}`}
                             />
                             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2.5 flex items-end justify-center">
-                               <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot1_overlay', '1. Straight-on Muzzle')}</span>
+                              <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot1_overlay', '1. Straight-on Muzzle')}</span>
                             </div>
                           </div>
                           {!loading && (
                             <button type="button" onClick={() => removeFile(1)} className="text-[10px] mt-4 font-black text-rose-500 hover:text-rose-600 uppercase tracking-widest flex items-center gap-1.5 transition-colors">
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg> 
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               <span>{t('reg_remove_btn', 'Remove')}</span>
                             </button>
                           )}
@@ -603,7 +631,7 @@ export default function FarmManagement() {
                           <div className="absolute inset-0 flex items-center justify-center opacity-[0.04] group-hover:opacity-[0.08] transition-opacity duration-300 rounded-xl overflow-hidden pointer-events-none">
                             <img src={muzzleStraightGuide} alt="Straight Guide" className="w-full h-full object-cover" />
                           </div>
-                          
+
                           <div className="space-y-2 relative z-10 w-full">
                             <div className="flex items-center justify-between w-full">
                               <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-black text-[9px] px-2 py-0.5 rounded-md tracking-wider uppercase">{t('reg_slot_straight', 'Straight-on')}</span>
@@ -611,9 +639,9 @@ export default function FarmManagement() {
                             </div>
                             <div className="h-28 flex items-center justify-center w-full relative">
                               <div className="absolute w-20 h-20 bg-emerald-500/5 rounded-full blur-xl group-hover:bg-emerald-500/10 transition-all duration-300" />
-                              <img 
-                                src={muzzleStraightGuide} 
-                                alt="Straight Guide" 
+                              <img
+                                src={muzzleStraightGuide}
+                                alt="Straight Guide"
                                 className="h-24 w-24 object-contain filter drop-shadow opacity-90 group-hover:scale-105 group-hover:opacity-100 transition-all duration-300 select-none pointer-events-none"
                               />
                             </div>
@@ -634,9 +662,8 @@ export default function FarmManagement() {
                     </div>
 
                     {/* Slot 2 */}
-                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${
-                      preview2 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
-                    }`}>
+                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${preview2 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
+                      }`}>
                       {preview2 ? (
                         <div className="flex flex-col items-center justify-between h-full w-full">
                           <div className="relative w-full h-44 flex items-center justify-center bg-slate-900 rounded-xl overflow-hidden shadow-md">
@@ -647,12 +674,12 @@ export default function FarmManagement() {
                               className={`max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105 ${loading ? 'opacity-50' : ''}`}
                             />
                             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2.5 flex items-end justify-center">
-                               <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot2_overlay', '2. Slight Left Muzzle')}</span>
+                              <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot2_overlay', '2. Slight Left Muzzle')}</span>
                             </div>
                           </div>
                           {!loading && (
                             <button type="button" onClick={() => removeFile(2)} className="text-[10px] mt-4 font-black text-rose-500 hover:text-rose-600 uppercase tracking-widest flex items-center gap-1.5 transition-colors">
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg> 
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               <span>{t('reg_remove_btn', 'Remove')}</span>
                             </button>
                           )}
@@ -663,7 +690,7 @@ export default function FarmManagement() {
                           <div className="absolute inset-0 flex items-center justify-center opacity-[0.04] group-hover:opacity-[0.08] transition-opacity duration-300 rounded-xl overflow-hidden pointer-events-none">
                             <img src={muzzleLeftGuide} alt="Left Guide" className="w-full h-full object-cover" />
                           </div>
-                          
+
                           <div className="space-y-2 relative z-10 w-full">
                             <div className="flex items-center justify-between w-full">
                               <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-black text-[9px] px-2 py-0.5 rounded-md tracking-wider uppercase">{t('reg_slot_left', 'Slight Left')}</span>
@@ -671,9 +698,9 @@ export default function FarmManagement() {
                             </div>
                             <div className="h-28 flex items-center justify-center w-full relative">
                               <div className="absolute w-20 h-20 bg-emerald-500/5 rounded-full blur-xl group-hover:bg-emerald-500/10 transition-all duration-300" />
-                              <img 
-                                src={muzzleLeftGuide} 
-                                alt="Left Guide" 
+                              <img
+                                src={muzzleLeftGuide}
+                                alt="Left Guide"
                                 className="h-24 w-24 object-contain filter drop-shadow opacity-90 group-hover:scale-105 group-hover:opacity-100 transition-all duration-300 select-none pointer-events-none"
                               />
                             </div>
@@ -694,9 +721,8 @@ export default function FarmManagement() {
                     </div>
 
                     {/* Slot 3 */}
-                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${
-                      preview3 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
-                    }`}>
+                    <div className={`relative border-2 rounded-2xl overflow-hidden p-5 text-center transition-all duration-300 group flex flex-col justify-between items-center min-h-[280px] ${preview3 ? 'border-emerald-500 bg-emerald-50/10' : 'border-dashed border-slate-200 bg-slate-50/40 hover:bg-white hover:border-emerald-500 hover:shadow-xl hover:shadow-emerald-500/5'
+                      }`}>
                       {preview3 ? (
                         <div className="flex flex-col items-center justify-between h-full w-full">
                           <div className="relative w-full h-44 flex items-center justify-center bg-slate-900 rounded-xl overflow-hidden shadow-md">
@@ -707,12 +733,12 @@ export default function FarmManagement() {
                               className={`max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105 ${loading ? 'opacity-50' : ''}`}
                             />
                             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-2.5 flex items-end justify-center">
-                               <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot3_overlay', '3. Slight Right Muzzle')}</span>
+                              <span className="text-[9px] font-black tracking-widest text-emerald-300 uppercase">{t('reg_slot3_overlay', '3. Slight Right Muzzle')}</span>
                             </div>
                           </div>
                           {!loading && (
                             <button type="button" onClick={() => removeFile(3)} className="text-[10px] mt-4 font-black text-rose-500 hover:text-rose-600 uppercase tracking-widest flex items-center gap-1.5 transition-colors">
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg> 
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               <span>{t('reg_remove_btn', 'Remove')}</span>
                             </button>
                           )}
@@ -723,7 +749,7 @@ export default function FarmManagement() {
                           <div className="absolute inset-0 flex items-center justify-center opacity-[0.04] group-hover:opacity-[0.08] transition-opacity duration-300 rounded-xl overflow-hidden pointer-events-none">
                             <img src={muzzleRightGuide} alt="Right Guide" className="w-full h-full object-cover" />
                           </div>
-                          
+
                           <div className="space-y-2 relative z-10 w-full">
                             <div className="flex items-center justify-between w-full">
                               <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-black text-[9px] px-2 py-0.5 rounded-md tracking-wider uppercase">{t('reg_slot_right', 'Slight Right')}</span>
@@ -731,9 +757,9 @@ export default function FarmManagement() {
                             </div>
                             <div className="h-28 flex items-center justify-center w-full relative">
                               <div className="absolute w-20 h-20 bg-emerald-500/5 rounded-full blur-xl group-hover:bg-emerald-500/10 transition-all duration-300" />
-                              <img 
-                                src={muzzleRightGuide} 
-                                alt="Right Guide" 
+                              <img
+                                src={muzzleRightGuide}
+                                alt="Right Guide"
                                 className="h-24 w-24 object-contain filter drop-shadow opacity-90 group-hover:scale-105 group-hover:opacity-100 transition-all duration-300 select-none pointer-events-none"
                               />
                             </div>
@@ -756,9 +782,8 @@ export default function FarmManagement() {
                 </div>
 
                 {message && (
-                  <div className={`p-4 rounded-xl text-sm font-bold flex items-start gap-3 ${
-                    message.type === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800 border border-rose-200'
-                  }`}>
+                  <div className={`p-4 rounded-xl text-sm font-bold flex items-start gap-3 ${message.type === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800 border border-rose-200'
+                    }`}>
                     {message.type === 'success' ? (
                       <svg className="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
                     ) : (
@@ -768,8 +793,8 @@ export default function FarmManagement() {
                   </div>
                 )}
 
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={loading || !file1 || !file2 || !file3}
                   className="w-full btn-primary py-4 text-base shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 disabled:opacity-70 transition-all hover:scale-[1.01] active:scale-95"
                 >
@@ -793,64 +818,63 @@ export default function FarmManagement() {
             {step === 2 ? (
               <form onSubmit={handleVideoSubmit} className="space-y-8">
                 <div className="space-y-4">
-                    <div>
-                      <label className="text-xs font-black text-slate-700 uppercase tracking-wider">{t('video_upload_label', 'Upload 15-Second Video')}</label>
-                      <p className="text-sm text-slate-500 mt-1">{t('video_upload_desc', 'Capture a short video of the cattle. Our AI will analyze frames to estimate BCS, weight, breed, and health status.')}</p>
-                    </div>
-                    
-                    <div className={`relative border-2 ${videoPreview ? 'border-emerald-500 bg-emerald-50/30 border-solid' : 'border-slate-300 bg-slate-50 border-dashed'} rounded-xl p-8 text-center transition-all min-h-[250px] flex flex-col justify-center items-center`}>
-                        {videoPreview ? (
-                            <div className="flex flex-col items-center w-full">
-                                {videoFile?.type.startsWith('image/') ? (
-                                    <img src={videoPreview} alt="Uploaded Cattle" className="max-h-48 w-full object-contain rounded-lg shadow-sm mb-4 bg-slate-900" />
-                                ) : (
-                                    <video src={videoPreview} controls playsInline {...{ "webkit-playsinline": "true" }} className="max-h-48 w-full object-contain rounded-lg shadow-sm mb-4" />
-                                )}
-                                {!loading && <button type="button" onClick={() => { setVideoFile(null); setVideoPreview(null); }} className="text-xs font-bold text-rose-500 hover:text-rose-600 uppercase bg-rose-50 px-4 py-2 rounded-lg">{t('video_change', 'Change Video / Photo')}</button>}
-                            </div>
+                  <div>
+                    <label className="text-xs font-black text-slate-700 uppercase tracking-wider">{t('video_upload_label', 'Upload 15-Second Video')}</label>
+                    <p className="text-sm text-slate-500 mt-1">{t('video_upload_desc', 'Capture a short video of the cattle. Our AI will analyze frames to estimate BCS, weight, breed, and health status.')}</p>
+                  </div>
+
+                  <div className={`relative border-2 ${videoPreview ? 'border-emerald-500 bg-emerald-50/30 border-solid' : 'border-slate-300 bg-slate-50 border-dashed'} rounded-xl p-8 text-center transition-all min-h-[250px] flex flex-col justify-center items-center`}>
+                    {videoPreview ? (
+                      <div className="flex flex-col items-center w-full">
+                        {videoFile?.type.startsWith('image/') ? (
+                          <img src={videoPreview} alt="Uploaded Cattle" className="max-h-48 w-full object-contain rounded-lg shadow-sm mb-4 bg-slate-900" />
                         ) : (
-                            <div className="space-y-4 w-full flex flex-col items-center">
-                                <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm text-emerald-500 mb-2">
-                                    <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                                </div>
-                                 <p className="text-sm font-bold text-slate-700">{t('video_record_prompt', 'Record Live Camera Video or Upload File')}</p>
-                                <div className="flex flex-col sm:flex-row gap-3 mt-4 w-full justify-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => setIsVideoRecorderOpen(true)}
-                                      className="btn-primary py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2"
-                                    >
-                                        <svg className="w-4 h-4 text-rose-400 animate-pulse" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg>
-                                         {t('video_record_live', 'Record Live (15s)')}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => videoInputRefCamera.current?.click()}
-                                      className="py-3 px-5 text-xs sm:text-sm bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all"
-                                    >
-                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" /></svg>
-                                         {t('video_phone_camera', 'Phone Camera')}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => videoInputRefGallery.current?.click()}
-                                      className="btn-secondary py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2"
-                                    >
-                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                                         {t('video_upload_btn', 'Upload Video')}
-                                    </button>
-                                </div>
-                                <input type="file" accept="video/*,image/*,video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" capture="environment" onChange={handleVideoChange} className="hidden" ref={videoInputRefCamera} />
-                                <input type="file" accept="video/*,image/*,video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" onChange={handleVideoChange} className="hidden" ref={videoInputRefGallery} />
-                            </div>
+                          <video src={videoPreview} controls playsInline {...{ "webkit-playsinline": "true" }} className="max-h-48 w-full object-contain rounded-lg shadow-sm mb-4" />
                         )}
-                    </div>
+                        {!loading && <button type="button" onClick={() => { setVideoFile(null); setVideoPreview(null); }} className="text-xs font-bold text-rose-500 hover:text-rose-600 uppercase bg-rose-50 px-4 py-2 rounded-lg">{t('video_change', 'Change Video / Photo')}</button>}
+                      </div>
+                    ) : (
+                      <div className="space-y-4 w-full flex flex-col items-center">
+                        <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm text-emerald-500 mb-2">
+                          <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                        </div>
+                        <p className="text-sm font-bold text-slate-700">{t('video_record_prompt', 'Record Live Camera Video or Upload File')}</p>
+                        <div className="flex flex-col sm:flex-row gap-3 mt-4 w-full justify-center">
+                          <button
+                            type="button"
+                            onClick={() => setIsVideoRecorderOpen(true)}
+                            className="btn-primary py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2"
+                          >
+                            <svg className="w-4 h-4 text-rose-400 animate-pulse" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg>
+                            {t('video_record_live', 'Record Live (15s)')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => videoInputRefCamera.current?.click()}
+                            className="py-3 px-5 text-xs sm:text-sm bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all"
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" /></svg>
+                            {t('video_phone_camera', 'Phone Camera')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => videoInputRefGallery.current?.click()}
+                            className="btn-secondary py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2"
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                            {t('video_upload_btn', 'Upload Video')}
+                          </button>
+                        </div>
+                        <input type="file" accept="video/*,image/*,video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" capture="environment" onChange={handleVideoChange} className="hidden" ref={videoInputRefCamera} />
+                        <input type="file" accept="video/*,image/*,video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" onChange={handleVideoChange} className="hidden" ref={videoInputRefGallery} />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {message && (
-                  <div className={`p-4 rounded-xl text-sm font-bold flex items-start gap-3 ${
-                    message.type === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800 border border-rose-200'
-                  }`}>
+                  <div className={`p-4 rounded-xl text-sm font-bold flex items-start gap-3 ${message.type === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800 border border-rose-200'
+                    }`}>
                     {message.type === 'success' ? (
                       <svg className="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
                     ) : (
@@ -860,8 +884,8 @@ export default function FarmManagement() {
                   </div>
                 )}
 
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={loading || !videoFile}
                   className="w-full btn-primary py-4 text-base shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 disabled:opacity-70"
                 >
@@ -930,7 +954,7 @@ export default function FarmManagement() {
 
                 {/* AI Analysis Stats Grid */}
                 {videoStats && (() => {
-                  const bcsLabel = videoStats.bcs_score >= 4.5 ? 'Obese' : videoStats.bcs_score >= 3.75 ? 'Fat' : videoStats.bcs_score >= 3.0 ? 'Ideal' : videoStats.bcs_score >= 2.5 ? 'Moderate' : videoStats.bcs_score >= 1.75 ? 'Thin' : videoStats.bcs_score > 0 ? 'Emaciated' : 'N/A';
+                  const bcsLabel = videoStats.bcs_score > 7.5 ? 'Overconditioned' : videoStats.bcs_score > 6.5 ? 'High Condition' : videoStats.bcs_score >= 4.5 ? 'Target Range' : videoStats.bcs_score >= 3.0 ? 'Thin' : videoStats.bcs_score > 0 ? 'Statutory Welfare Alert (<3.0)' : 'N/A';
                   const udderLabel = videoStats.udder_score >= 4.5 ? 'Excellent' : videoStats.udder_score >= 3.5 ? 'Good' : videoStats.udder_score >= 2.5 ? 'Average' : videoStats.udder_score >= 1.5 ? 'Below Average' : videoStats.udder_score > 0 ? 'Poor' : 'Not Visible';
                   const teatLabel = videoStats.teat_score >= 4.5 ? 'Ideal' : videoStats.teat_score >= 3.5 ? 'Good' : videoStats.teat_score >= 2.5 ? 'Average' : videoStats.teat_score >= 1.5 ? 'Short' : videoStats.teat_score > 0 ? 'Deformed' : 'Not Visible';
                   const isHealthy = !videoStats.disease_status || videoStats.disease_status.toLowerCase() === 'healthy';
@@ -950,7 +974,7 @@ export default function FarmManagement() {
                   return (
                     <div className="space-y-3">
                       <h4 className="text-xs font-black text-slate-500 uppercase tracking-wider">AI Analysis Results</h4>
-                      
+
                       {videoStats.is_cattle_detected === false ? (
                         <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-6 text-center shadow-lg space-y-4">
                           <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto shadow-sm">
@@ -976,236 +1000,244 @@ export default function FarmManagement() {
                         </div>
                       ) : (
                         <>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_breed', 'Breed')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">
-                            {(!videoStats.breed || videoStats.bcs_score === 0 || videoStats.breed.toLowerCase().includes('udder') || videoStats.breed.toLowerCase() === 'unknown')
-                              ? 'Unknown'
-                              : translateOutput(videoStats.breed)}
-                          </p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_age_estimate', 'Age Estimate')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">{translateOutput(videoStats.age_estimate || 'N/A')}</p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_color', 'Coat Color')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">{translateOutput(videoStats.coat_color || 'Unknown')}</p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_weight', 'Est. Weight Range')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">
-                            {(() => {
-                              const str = String(videoStats.weight_range || '');
-                              if (str.toLowerCase().includes('n/a') || videoStats.bcs_score === 0 || !videoStats.weight_kg) {
-                                return 'N/A (Full Body Required)';
-                              }
-                              if (str.includes('-') || str.includes('–')) return str.includes('kg') ? str : `${str} kg`;
-                              const num = parseFloat(str.replace(/[^0-9.]/g, '')) || parseFloat(videoStats.weight_kg) || 0;
-                              if (!num) return 'N/A (Full Body Required)';
-                              const low = Math.round((num * 0.93) / 5) * 5;
-                              const high = Math.round((num * 1.07) / 5) * 5;
-                              return `${low} – ${high} kg`;
-                            })()}
-                          </p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_height', 'Est. Height Range')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">
-                            {(() => {
-                              const str = String(videoStats.height_range || '');
-                              if (str.toLowerCase().includes('n/a') || videoStats.bcs_score === 0 || !videoStats.height_cm) {
-                                return 'N/A (Full Body Required)';
-                              }
-                              if (str.includes('-') || str.includes('–')) return str.includes('cm') ? str : `${str} cm`;
-                              const num = parseFloat(str.replace(/[^0-9.]/g, '')) || parseFloat(videoStats.height_cm) || 0;
-                              if (!num) return 'N/A (Full Body Required)';
-                              const low = Math.round(num * 0.96);
-                              const high = Math.round(num * 1.04);
-                              return `${low} – ${high} cm`;
-                            })()}
-                          </p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_value', 'Est. Value')}</p>
-                          <p className="text-slate-900 font-black text-sm mt-0.5">
-                            {videoStats.bcs_score === 0 ? 'N/A (Full Body Required)' : (videoStats.estimated_value || 'N/A')}
-                          </p>
-                        </div>
-                        <div className="bg-white rounded-xl p-4 border border-emerald-200 shadow-sm">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_cleanliness_score', 'Cleanliness Score')}</p>
-                          <p className="text-emerald-700 font-black text-sm mt-0.5">{videoStats.cleanliness_score || 85}<span className="text-xs font-bold text-emerald-400">/100</span></p>
-                        </div>
-                      </div>
-
-                      {/* Regional / Udder Close-up Notice */}
-                      {videoStats.bcs_score === 0 && (
-                        <div className="bg-blue-50/90 border border-blue-200 rounded-2xl p-4 flex items-start gap-3 shadow-xs">
-                          <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-black flex-shrink-0 text-sm">
-                            ℹ️
-                          </div>
-                          <div className="space-y-0.5">
-                            <h5 className="text-xs font-black text-blue-950 uppercase tracking-wider">Udder & Teats Close-Up Analysis</h5>
-                            <p className="text-xs font-bold text-blue-900 leading-relaxed">
-                              Uploaded video focuses on the udder and teats. Mastitis screening and udder/teat scoring have been evaluated from this video. To calculate full-body BCS (ribs & spine), body weight, and confirm breed, please record or upload a full-body side/rear profile video.
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Mastitis Clinical Pathology Alert Banner */}
-                      {videoStats.disease_status && videoStats.disease_status.toLowerCase().includes('mastitis') && (
-                        <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-4 sm:p-5 shadow-sm space-y-2">
-                          <div className="flex items-start gap-3">
-                            <div className="w-10 h-10 bg-rose-600 text-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-md">
-                              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                              </svg>
-                            </div>
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <h4 className="font-black text-rose-950 text-base">⚠️ Mastitis Detected in Udder Scan</h4>
-                                <span className="px-2 py-0.5 bg-rose-200 text-rose-900 font-black text-[10px] uppercase tracking-wider rounded-md">Urgent Action</span>
-                              </div>
-                              <p className="text-rose-800 text-xs mt-1 font-medium leading-relaxed">
-                                Clinical signs of mastitis (quarter asymmetry, inflammatory edema/swelling, or teat abnormalities) were detected on the cattle's udder in the video frames. Prompt veterinary consultation, strip cup / CMT test, and intramammary therapy are advised.
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_breed', 'Breed')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">
+                                {(!videoStats.breed || videoStats.bcs_score === 0 || videoStats.breed.toLowerCase().includes('udder') || videoStats.breed.toLowerCase() === 'unknown')
+                                  ? 'Unknown'
+                                  : translateOutput(videoStats.breed)}
                               </p>
                             </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Score Rows — BCS, Health, Udder, Teat */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-
-                        {/* BCS Score */}
-                        <div className="bg-white rounded-xl p-4 border border-emerald-200 shadow-sm">
-                          <div className="flex items-start justify-between mb-1">
-                            <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">BCS Score</p>
-                            {videoStats.bcs_score && videoStats.bcs_score > 0 ? (
-                              <span className="text-emerald-700 font-black text-lg leading-none">{videoStats.bcs_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-emerald-500">/5</span></span>
-                            ) : (
-                              <span className="text-xs font-black text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full">Pending Full Body Video</span>
-                            )}
-                          </div>
-                          <p className="text-emerald-800 font-bold text-xs">
-                            {videoStats.bcs_score && videoStats.bcs_score > 0 ? translateOutput(bcsLabel) : 'Udder-only video — ribs & spine required for BCS'}
-                          </p>
-                          {videoStats.bcs_score && videoStats.bcs_score > 0 && <ScoreDots score={videoStats.bcs_score || 0} color="#10b981" />}
-                        </div>
-
-                        {/* Health Status */}
-                        <div className={`bg-white rounded-xl p-4 border shadow-sm ${isHealthy ? 'border-emerald-200' : 'border-rose-200'}`}>
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider mb-1">{t('cattle_disease_status', 'Health Status')}</p>
-                          <div className="flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-500' : 'bg-rose-500'} animate-pulse`} />
-                            <p className={`font-black text-sm ${isHealthy ? 'text-emerald-700' : 'text-rose-700'}`}>
-                              {translateOutput(videoStats.disease_status || 'Healthy')}
-                            </p>
-                          </div>
-                        </div>
-
-                        {videoStats?.gender === 'Female' && (
-                          <>
-                            {/* Udder Score */}
-                            <div className={`bg-white rounded-xl p-4 border shadow-sm ${videoStats.udder_visible ? 'border-purple-200' : 'border-slate-200 opacity-75'}`}>
-                              <div className="flex items-start justify-between mb-1">
-                                <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_udder_score', 'Udder Score')}</p>
-                                {videoStats.udder_visible ? (
-                                  <span className="text-purple-700 font-black text-lg leading-none">{videoStats.udder_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-purple-400">/5</span></span>
-                                ) : (
-                                  <span className="text-xs font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">Not Captured</span>
-                                )}
-                              </div>
-                              <p className={`font-bold text-xs ${videoStats.udder_visible ? 'text-purple-700' : 'text-slate-400'}`}>{translateOutput(udderLabel)}</p>
-                              {videoStats.udder_visible && <ScoreDots score={videoStats.udder_score || 0} color="#9333ea" />}
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_age_estimate', 'Age Estimate')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">{translateOutput(videoStats.age_estimate || 'N/A')}</p>
                             </div>
-
-                            {/* Teat Score */}
-                            <div className={`bg-white rounded-xl p-4 border shadow-sm ${videoStats.teat_visible ? 'border-blue-200' : 'border-slate-200 opacity-75'}`}>
-                              <div className="flex items-start justify-between mb-1">
-                                <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">Teat Score</p>
-                                {videoStats.teat_visible ? (
-                                  <span className="text-blue-700 font-black text-lg leading-none">{videoStats.teat_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-blue-400">/5</span></span>
-                                ) : (
-                                  <span className="text-xs font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">Not Captured</span>
-                                )}
-                              </div>
-                              <p className={`font-bold text-xs ${videoStats.teat_visible ? 'text-blue-700' : 'text-slate-400'}`}>{teatLabel}</p>
-                              {videoStats.teat_visible && <ScoreDots score={videoStats.teat_score || 0} color="#2563eb" />}
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_color', 'Coat Color')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">{translateOutput(videoStats.coat_color || 'Unknown')}</p>
                             </div>
-                          </>
-                        )}
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_weight', 'Est. Weight Range')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">
+                                {(() => {
+                                  const str = String(videoStats.weight_range || '');
+                                  if (str.toLowerCase().includes('n/a') || videoStats.bcs_score === 0 || !videoStats.weight_kg) {
+                                    return 'N/A (Full Body Required)';
+                                  }
+                                  if (str.includes('-') || str.includes('–')) return str.includes('kg') ? str : `${str} kg`;
+                                  const num = parseFloat(str.replace(/[^0-9.]/g, '')) || parseFloat(videoStats.weight_kg) || 0;
+                                  if (!num) return 'N/A (Full Body Required)';
+                                  const low = Math.round((num * 0.93) / 5) * 5;
+                                  const high = Math.round((num * 1.07) / 5) * 5;
+                                  return `${low} – ${high} kg`;
+                                })()}
+                              </p>
+                            </div>
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_height', 'Est. Height Range')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">
+                                {(() => {
+                                  const str = String(videoStats.height_range || '');
+                                  if (str.toLowerCase().includes('n/a') || videoStats.bcs_score === 0 || !videoStats.height_cm) {
+                                    return 'N/A (Full Body Required)';
+                                  }
+                                  if (str.includes('-') || str.includes('–')) return str.includes('cm') ? str : `${str} cm`;
+                                  const num = parseFloat(str.replace(/[^0-9.]/g, '')) || parseFloat(videoStats.height_cm) || 0;
+                                  if (!num) return 'N/A (Full Body Required)';
+                                  const low = Math.round(num * 0.96);
+                                  const high = Math.round(num * 1.04);
+                                  return `${low} – ${high} cm`;
+                                })()}
+                              </p>
+                            </div>
+                            <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_est_value', 'Est. Value')}</p>
+                              <p className="text-slate-900 font-black text-sm mt-0.5">
+                                {videoStats.bcs_score === 0 ? 'N/A (Full Body Required)' : (videoStats.estimated_value || 'N/A')}
+                              </p>
+                            </div>
+                            <div className="bg-white rounded-xl p-4 border border-emerald-200 shadow-sm">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_cleanliness_score', 'Cleanliness Score')}</p>
+                              <p className="text-emerald-700 font-black text-sm mt-0.5">{videoStats.cleanliness_score || 85}<span className="text-xs font-bold text-emerald-400">/100</span></p>
+                            </div>
+                          </div>
 
-                        {/* Gender Card / Gender Unverified Warning */}
-                        {videoStats?.gender === 'Unknown' || videoStats?.gender?.toLowerCase() === 'unknown' || videoStats?.gender?.includes('Unverified') || videoStats?.gender_uncertain ? (
-                          <div className="col-span-1 sm:col-span-2 bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 shadow-sm space-y-3">
-                            <div className="flex items-start gap-3">
-                              <div className="w-10 h-10 bg-amber-500 text-white font-black text-lg rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                </svg>
+                          {/* Regional / Udder Close-up Notice */}
+                          {videoStats.bcs_score === 0 && (
+                            <div className="bg-blue-50/90 border border-blue-200 rounded-2xl p-4 flex items-start gap-3 shadow-xs">
+                              <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-black flex-shrink-0 text-sm">
+                                ℹ️
                               </div>
-                              <div>
-                                <h4 className="font-black text-amber-950 text-base">Gender Unverified — Udder & Stomach Area Obscured</h4>
-                                <p className="text-amber-900 text-xs mt-1 font-medium leading-relaxed">
-                                  The AI could not automatically verify gender because the udder and belly region were obscured in the video. Please select the correct gender below or retake the video:
+                              <div className="space-y-0.5">
+                                <h5 className="text-xs font-black text-blue-950 uppercase tracking-wider">Udder & Teats Close-Up Analysis</h5>
+                                <p className="text-xs font-bold text-blue-900 leading-relaxed">
+                                  Uploaded video focuses on the udder and teats. Mastitis screening and udder/teat scoring have been evaluated from this video. To calculate full-body BCS (ribs & spine), body weight, and confirm breed, please record or upload a full-body side/rear profile video.
                                 </p>
                               </div>
                             </div>
-                            <div className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-amber-200">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleGender('Female')}
-                                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all"
-                              >
-                                <span>Confirm Female (Cow / Buffalo)</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleGender('Male')}
-                                className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-slate-800/20 transition-all"
-                              >
-                                <span>Confirm Male (Bull / Ox)</span>
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="col-span-1 sm:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] uppercase font-black text-slate-400 tracking-wider">Cattle Gender</span>
-                              <span className="badge-grey">{videoStats.gender}</span>
-                            </div>
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleGender(videoStats?.gender === 'Female' ? 'Male' : 'Female')}
-                                className="text-[10px] font-black text-emerald-600 hover:text-emerald-700 uppercase"
-                              >
-                                Swap Gender
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                          )}
 
-                      {/* Observations Panel */}
-                      {videoStats.observations && videoStats.observations.length > 0 && (
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                          <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider mb-2">Observations</p>
-                          <ul className="space-y-1">
-                            {videoStats.observations.map((obs: string, idx: number) => (
-                              <li key={idx} className="text-xs font-bold text-slate-600 flex items-start gap-2">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0" />
-                                <span>{obs}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                          {/* Mastitis Clinical Pathology Alert Banner */}
+                          {videoStats.disease_status && videoStats.disease_status.toLowerCase().includes('mastitis') && (
+                            <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-4 sm:p-5 shadow-sm space-y-2">
+                              <div className="flex items-start gap-3">
+                                <div className="w-10 h-10 bg-rose-600 text-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-md">
+                                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                  </svg>
+                                </div>
+                                <div className="flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <h4 className="font-black text-rose-950 text-base">⚠️ Mastitis Detected in Udder Scan</h4>
+                                    <span className="px-2 py-0.5 bg-rose-200 text-rose-900 font-black text-[10px] uppercase tracking-wider rounded-md">Urgent Action</span>
+                                  </div>
+                                  <p className="text-rose-800 text-xs mt-1 font-medium leading-relaxed">
+                                    Clinical signs of mastitis (quarter asymmetry, inflammatory edema/swelling, or teat abnormalities) were detected on the cattle's udder in the video frames. Prompt veterinary consultation, strip cup / CMT test, and intramammary therapy are advised.
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Score Rows — BCS, Health, Udder, Teat */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                            {/* BCS Score */}
+                            <div className="bg-white rounded-xl p-4 border border-emerald-200 shadow-sm">
+                              <div className="flex items-start justify-between mb-1">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">BCS (DairyNZ 1-10)</p>
+                                  {videoStats.bcs_score > 0 && videoStats.bcs_score < 3.0 && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-rose-600 text-white">
+                                      Alert &lt;3.0
+                                    </span>
+                                  )}
+                                </div>
+                                {videoStats.bcs_score && videoStats.bcs_score > 0 ? (
+                                  <span className="text-emerald-700 font-black text-lg leading-none">{videoStats.bcs_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-emerald-500">/10</span></span>
+                                ) : (
+                                  <span className="text-xs font-black text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full">Pending Full Body Video</span>
+                                )}
+                              </div>
+                              <p className="text-emerald-800 font-bold text-xs">
+                                {videoStats.bcs_score && videoStats.bcs_score > 0 ? translateOutput(bcsLabel) : 'Udder-only video — ribs & spine required for BCS'}
+                              </p>
+                              {videoStats.bcs_score && videoStats.bcs_score > 0 && <ScoreDots score={videoStats.bcs_score || 0} max={10} color={videoStats.bcs_score < 3.0 ? '#ef4444' : '#10b981'} />}
+                            </div>
+
+                            {/* Health Status */}
+                            <div className={`bg-white rounded-xl p-4 border shadow-sm ${isHealthy ? 'border-emerald-200' : 'border-rose-200'}`}>
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider mb-1">{t('cattle_disease_status', 'Health Status')}</p>
+                              <div className="flex items-center gap-1.5">
+                                <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-500' : 'bg-rose-500'} animate-pulse`} />
+                                <p className={`font-black text-sm ${isHealthy ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                  {translateOutput(videoStats.disease_status || 'Healthy')}
+                                </p>
+                              </div>
+                            </div>
+
+                            {videoStats?.gender === 'Female' && (
+                              <>
+                                {/* Udder Score */}
+                                <div className={`bg-white rounded-xl p-4 border shadow-sm ${videoStats.udder_visible ? 'border-purple-200' : 'border-slate-200 opacity-75'}`}>
+                                  <div className="flex items-start justify-between mb-1">
+                                    <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">{t('cattle_udder_score', 'Udder Score')}</p>
+                                    {videoStats.udder_visible ? (
+                                      <span className="text-purple-700 font-black text-lg leading-none">{videoStats.udder_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-purple-400">/5</span></span>
+                                    ) : (
+                                      <span className="text-xs font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">Not Captured</span>
+                                    )}
+                                  </div>
+                                  <p className={`font-bold text-xs ${videoStats.udder_visible ? 'text-purple-700' : 'text-slate-400'}`}>{translateOutput(udderLabel)}</p>
+                                  {videoStats.udder_visible && <ScoreDots score={videoStats.udder_score || 0} color="#9333ea" />}
+                                </div>
+
+                                {/* Teat Score */}
+                                <div className={`bg-white rounded-xl p-4 border shadow-sm ${videoStats.teat_visible ? 'border-blue-200' : 'border-slate-200 opacity-75'}`}>
+                                  <div className="flex items-start justify-between mb-1">
+                                    <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">Teat Score</p>
+                                    {videoStats.teat_visible ? (
+                                      <span className="text-blue-700 font-black text-lg leading-none">{videoStats.teat_score?.toFixed(1) || '—'}<span className="text-xs font-bold text-blue-400">/5</span></span>
+                                    ) : (
+                                      <span className="text-xs font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">Not Captured</span>
+                                    )}
+                                  </div>
+                                  <p className={`font-bold text-xs ${videoStats.teat_visible ? 'text-blue-700' : 'text-slate-400'}`}>{teatLabel}</p>
+                                  {videoStats.teat_visible && <ScoreDots score={videoStats.teat_score || 0} color="#2563eb" />}
+                                </div>
+                              </>
+                            )}
+
+                            {/* Gender Card / Gender Unverified Warning */}
+                            {videoStats?.gender === 'Unknown' || videoStats?.gender?.toLowerCase() === 'unknown' || videoStats?.gender?.includes('Unverified') || videoStats?.gender_uncertain ? (
+                              <div className="col-span-1 sm:col-span-2 bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 shadow-sm space-y-3">
+                                <div className="flex items-start gap-3">
+                                  <div className="w-10 h-10 bg-amber-500 text-white font-black text-lg rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
+                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                  </div>
+                                  <div>
+                                    <h4 className="font-black text-amber-950 text-base">Gender Unverified — Udder & Stomach Area Obscured</h4>
+                                    <p className="text-amber-900 text-xs mt-1 font-medium leading-relaxed">
+                                      The AI could not automatically verify gender because the udder and belly region were obscured in the video. Please select the correct gender below or retake the video:
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex flex-col sm:flex-row gap-2.5 pt-2 border-t border-amber-200">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleGender('Female')}
+                                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all"
+                                  >
+                                    <span>Confirm Female (Dairy Cow)</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleGender('Male')}
+                                    className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-slate-800/20 transition-all"
+                                  >
+                                    <span>Confirm Male (Bull / Ox)</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="col-span-1 sm:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] uppercase font-black text-slate-400 tracking-wider">Cattle Gender</span>
+                                  <span className="badge-grey">{videoStats.gender}</span>
+                                </div>
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleGender(videoStats?.gender === 'Female' ? 'Male' : 'Female')}
+                                    className="text-[10px] font-black text-emerald-600 hover:text-emerald-700 uppercase"
+                                  >
+                                    Swap Gender
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Observations Panel */}
+                          {videoStats.observations && videoStats.observations.length > 0 && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                              <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider mb-2">Observations</p>
+                              <ul className="space-y-1">
+                                {videoStats.observations.map((obs: string, idx: number) => (
+                                  <li key={idx} className="text-xs font-bold text-slate-600 flex items-start gap-2">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0" />
+                                    <span>{obs}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                         </>
-                      )}
+                      )
+                      }
                     </div>
                   );
                 })()}
@@ -1278,11 +1310,10 @@ export default function FarmManagement() {
               </div>
 
               {retestMessage && (
-                <div className={`p-4 rounded-2xl mb-4 text-xs font-bold ${
-                  retestMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' :
+                <div className={`p-4 rounded-2xl mb-4 text-xs font-bold ${retestMessage.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' :
                   retestMessage.type === 'warning' ? 'bg-amber-50 text-amber-900 border border-amber-300' :
-                  'bg-rose-50 text-rose-800 border border-rose-200'
-                }`}>
+                    'bg-rose-50 text-rose-800 border border-rose-200'
+                  }`}>
                   <p>{retestMessage.text}</p>
                 </div>
               )}
@@ -1311,9 +1342,7 @@ export default function FarmManagement() {
                             className="absolute top-1 right-1 bg-slate-900/80 text-white rounded-full p-1 text-[10px] hover:bg-rose-600 transition-colors"
                           >✕ Change</button>
                         </div>
-                      ) : (
-                        <div className="py-2 text-[11px] text-slate-400 font-bold">No photo attached</div>
-                      )}
+                      ) : null}
 
                       <div className="flex gap-2">
                         <label className="flex-1 py-2 px-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-[11px] rounded-xl cursor-pointer transition-colors flex items-center justify-center gap-1 shadow-sm">
@@ -1365,282 +1394,306 @@ export default function FarmManagement() {
                   </button>
                 </div>
               </form>
-            </div>
+    </div>
+          </div >
+        )
+}
+
+{/* Live Camera Modal Overlay */ }
+{
+  activeCameraSlot && (
+    <AngleCameraModal
+      angleName={activeCameraSlot.name}
+      angleLabel={activeCameraSlot.label}
+      onCapture={async (capturedFile) => {
+        const compressed = await compressImage(capturedFile);
+        if (activeCameraSlot.slot === 1) {
+          setFile1(compressed);
+          setPreview1(URL.createObjectURL(compressed));
+        } else if (activeCameraSlot.slot === 2) {
+          setFile2(compressed);
+          setPreview2(URL.createObjectURL(compressed));
+        } else if (activeCameraSlot.slot === 3) {
+          setFile3(compressed);
+          setPreview3(URL.createObjectURL(compressed));
+        } else if (activeCameraSlot.name === 'front') setRetestFront(compressed);
+        else if (activeCameraSlot.name === 'right') setRetestRight(compressed);
+        else if (activeCameraSlot.name === 'left') setRetestLeft(compressed);
+        else if (activeCameraSlot.name === 'back') setRetestBack(compressed);
+        else if (activeCameraSlot.name === 'udder') setRetestUdder(compressed);
+        setActiveCameraSlot(null);
+      }}
+      onClose={() => setActiveCameraSlot(null)}
+    />
+  )
+}
+
+{/* Live Video Recorder Modal Overlay */ }
+{
+  isVideoRecorderOpen && (
+    <LiveVideoRecorderModal
+      onVideoRecorded={(file) => {
+        setVideoFile(file);
+        setVideoPreview(URL.createObjectURL(file));
+        setIsVideoRecorderOpen(false);
+      }}
+      onClose={() => setIsVideoRecorderOpen(false)}
+    />
+  )
+}
+
+{/* CATTLE LIST */ }
+{
+  (() => {
+    const displayedCattleList = currentCattleId && step < 3
+      ? cattleList.filter(c => c.id !== currentCattleId)
+      : cattleList;
+    return (
+      <>
+        <h2 className="text-xl font-black text-slate-900 mb-6">{t('farm_registered_cattle', 'Registered Cattle')} ({displayedCattleList.length})</h2>
+
+        {displayedCattleList.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+            {displayedCattleList.map(cattle => {
+              // Extract muzzle tag from name e.g. "Bessie (MUZZ-AB12-0001)"
+              const tagMatch = cattle.name.match(/\(([^)]+)\)/);
+              const muzzleTag = tagMatch ? tagMatch[1] : cattle.id.substring(0, 8).toUpperCase();
+              return (
+                <div
+                  key={cattle.id}
+                  onClick={() => navigate(`/cattle/${cattle.id}`)}
+                  className="bg-white rounded-2xl p-5 shadow-lg shadow-slate-200/50 border border-slate-200 flex flex-col items-center cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:border-emerald-300 hover:shadow-emerald-100/60 group"
+                >
+                  <div className="w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 mb-4 border border-slate-200/60 relative">
+                    <div className="absolute top-2 left-2 bg-slate-900/85 backdrop-blur-sm text-emerald-400 text-[9px] font-black tracking-wider px-2 py-0.5 rounded border border-emerald-500/30 flex items-center gap-1">
+                      <span>✓</span>
+                      <span>NAIT VERIFIED</span>
+                    </div>
+                    <img src={cattle.display_image} alt={cattle.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                  </div>
+                  {/* Cattle name (without tag) */}
+                  <h3 className="text-base font-black text-slate-900 w-full truncate text-center">
+                    {cattle.name.replace(/\s*\([^)]*\)/, '')}
+                  </h3>
+                  {/* Muzzle ID badge */}
+                  <div className="mt-1.5 flex flex-col items-center gap-1 w-full">
+                    <div className="flex items-center justify-center gap-1 bg-emerald-50 border border-emerald-300 rounded-lg px-2 py-0.5 w-full">
+                      <span className="text-[10px] text-emerald-600 font-black">✓</span>
+                      <span className="font-mono font-black text-[10px] text-slate-800 tracking-wider">{formatNaitRfid(muzzleTag || cattle.id)}</span>
+                      <span className="text-[9px] font-black text-emerald-700 ml-1 bg-emerald-100 px-1 py-0.2 rounded border border-emerald-300">NAIT Verified</span>
+                    </div>
+                    {cattle.bcs_score && cattle.bcs_score > 0 && cattle.bcs_score < 3.0 && (
+                      <span className="text-[9px] font-black text-white bg-rose-600 px-2 py-0.5 rounded-full shadow-xs">
+                        Statutory Welfare Alert (&lt;3.0)
+                      </span>
+                    )}
+                    {isCowTreated(cattle.disease || cattle.disease_status) && (
+                      <span className="text-[9px] font-black text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full text-center">
+                        Milk Withholding: 48h
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5 w-full pt-2 border-t border-slate-100">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedQrCattle(cattle);
+                      }}
+                      className="flex-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-slate-200"
+                    >
+                      {t('farm_qr_code', 'QR Code')}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditModal(cattle);
+                      }}
+                      className="flex-1 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-amber-200"
+                    >
+                      {t('farm_edit', 'Edit')}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCattle(cattle.id, cattle.name.replace(/\s*\([^)]*\)/, ''));
+                      }}
+                      className="bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-rose-200"
+                      title="Delete Cattle Profile"
+                    >
+                      {t('farm_delete', 'Delete')}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/cattle/${cattle.id}`);
+                      }}
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors shadow-sm mt-1"
+                    >
+                      {t('farm_view_details', 'View Details →')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl p-8 text-center border-2 border-dashed border-slate-200 text-slate-500">
+            {t('farm_no_cattle', "You haven't registered any cattle yet. Upload a muzzle scan above to get started!")}
           </div>
         )}
+      </>
+    );
+  })()
+}
 
-        {/* Live Camera Modal Overlay */}
-        {activeCameraSlot && (
-          <AngleCameraModal
-            angleName={activeCameraSlot.name}
-            angleLabel={activeCameraSlot.label}
-            onCapture={async (capturedFile) => {
-              const compressed = await compressImage(capturedFile);
-              if (activeCameraSlot.slot === 1) {
-                setFile1(compressed);
-                setPreview1(URL.createObjectURL(compressed));
-              } else if (activeCameraSlot.slot === 2) {
-                setFile2(compressed);
-                setPreview2(URL.createObjectURL(compressed));
-              } else if (activeCameraSlot.slot === 3) {
-                setFile3(compressed);
-                setPreview3(URL.createObjectURL(compressed));
-              } else if (activeCameraSlot.name === 'front') setRetestFront(compressed);
-              else if (activeCameraSlot.name === 'right') setRetestRight(compressed);
-              else if (activeCameraSlot.name === 'left') setRetestLeft(compressed);
-              else if (activeCameraSlot.name === 'back') setRetestBack(compressed);
-              else if (activeCameraSlot.name === 'udder') setRetestUdder(compressed);
-              setActiveCameraSlot(null);
-            }}
-            onClose={() => setActiveCameraSlot(null)}
-          />
-        )}
+{/* QR Code Modal */ }
+{
+  selectedQrCattle && (
+    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-fade-in">
+      <div className="relative w-full max-w-3xl max-h-[92vh] overflow-y-auto bg-slate-50 rounded-3xl p-1.5 sm:p-3 shadow-2xl border border-slate-200">
+        <button
+          onClick={() => setSelectedQrCattle(null)}
+          className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 w-8 h-8 sm:w-9 sm:h-9 bg-slate-200/80 hover:bg-slate-300 rounded-full flex items-center justify-center text-slate-700 font-bold transition-colors shadow-sm"
+        >
+          ✕
+        </button>
+        <CattleQRCodeCard
+          cattleId={selectedQrCattle.id}
+          cattleName={selectedQrCattle.name.replace(/\s*\([^)]*\)/, '')}
+          muzzleId={selectedQrCattle.name.match(/\(([^)]+)\)/)?.[1] || `MUZZ-${selectedQrCattle.id.slice(0, 8).toUpperCase()}`}
+          breed={selectedQrCattle.breed}
+          healthStatus={selectedQrCattle.disease || selectedQrCattle.disease_status || 'Healthy'}
+          bcsScore={selectedQrCattle.bcs_score}
+          cattleImage={selectedQrCattle.display_image}
+        />
+      </div>
+    </div>
+  )
+}
 
-        {/* Live Video Recorder Modal Overlay */}
-        {isVideoRecorderOpen && (
-          <LiveVideoRecorderModal
-            onVideoRecorded={(file) => {
-              setVideoFile(file);
-              setVideoPreview(URL.createObjectURL(file));
-              setIsVideoRecorderOpen(false);
-            }}
-            onClose={() => setIsVideoRecorderOpen(false)}
-          />
-        )}
+{/* Edit Cattle Profile Modal */ }
+{
+  editingCattle && (
+    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+      <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200">
+        <button
+          onClick={() => setEditingCattle(null)}
+          className="absolute top-4 right-4 w-9 h-9 bg-slate-100 hover:bg-slate-200 rounded-full flex items-center justify-center text-slate-700 font-bold transition-colors"
+        >
+          ✕
+        </button>
 
-        {/* CATTLE LIST */}
-        {(() => {
-          const displayedCattleList = currentCattleId && step < 3
-            ? cattleList.filter(c => c.id !== currentCattleId)
-            : cattleList;
-          return (
-            <>
-              <h2 className="text-xl font-black text-slate-900 mb-6">{t('farm_registered_cattle', 'Registered Cattle')} ({displayedCattleList.length})</h2>
-              
-              {displayedCattleList.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                  {displayedCattleList.map(cattle => {
-                    // Extract muzzle tag from name e.g. "Bessie (MUZZ-AB12-0001)"
-                    const tagMatch = cattle.name.match(/\(([^)]+)\)/);
-                    const muzzleTag = tagMatch ? tagMatch[1] : cattle.id.substring(0, 8).toUpperCase();
-                    return (
-                    <div
-                      key={cattle.id}
-                      onClick={() => navigate(`/cattle/${cattle.id}`)}
-                      className="bg-white rounded-2xl p-5 shadow-lg shadow-slate-200/50 border border-slate-200 flex flex-col items-center cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:border-emerald-300 hover:shadow-emerald-100/60 group"
-                    >
-                      <div className="w-full aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 mb-4 border border-slate-200/60 relative">
-                        <div className="absolute top-2 left-2 bg-slate-900/80 backdrop-blur-sm text-emerald-400 text-[10px] font-black tracking-widest px-2 py-0.5 rounded border border-emerald-500/30">
-                          AI VERIFIED
-                        </div>
-                        <img src={cattle.display_image} alt={cattle.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                      </div>
-                      {/* Cattle name (without tag) */}
-                      <h3 className="text-base font-black text-slate-900 w-full truncate text-center">
-                        {cattle.name.replace(/\s*\([^)]*\)/, '')}
-                      </h3>
-                      {/* Muzzle ID badge */}
-                      <div className="mt-1.5 flex items-center gap-1 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5">
-                        <svg className="w-3 h-3 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18" />
-                        </svg>
-                        <span className="font-mono font-black text-[10px] text-emerald-700 tracking-wider">{muzzleTag}</span>
-                      </div>
+        <div className="mb-6">
+          <h3 className="text-xl font-black text-slate-900 flex items-center gap-2">
+            <span></span> Edit Cattle Profile
+          </h3>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Update profile information stored in the Supabase database.
+          </p>
+        </div>
 
-                      <div className="mt-3 flex flex-wrap gap-1.5 w-full pt-2 border-t border-slate-100">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedQrCattle(cattle);
-                          }}
-                          className="flex-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-slate-200"
-                        >
-                          {t('farm_qr_code', 'QR Code')}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditModal(cattle);
-                          }}
-                          className="flex-1 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-amber-200"
-                        >
-                          {t('farm_edit', 'Edit')}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteCattle(cattle.id, cattle.name.replace(/\s*\([^)]*\)/, ''));
-                          }}
-                          className="bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors border border-rose-200"
-                          title="Delete Cattle Profile"
-                        >
-                           {t('farm_delete', 'Delete')}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            navigate(`/cattle/${cattle.id}`);
-                          }}
-                          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-1.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-colors shadow-sm mt-1"
-                        >
-                          {t('farm_view_details', 'View Details →')}
-                        </button>
-                      </div>
-                    </div>
-                  );})}
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl p-8 text-center border-2 border-dashed border-slate-200 text-slate-500">
-                  {t('farm_no_cattle', "You haven't registered any cattle yet. Upload a muzzle scan above to get started!")}
-                </div>
-              )}
-            </>
-          );
-        })()}
+        <form onSubmit={handleEditSubmit} className="space-y-4">
+          <div>
+            <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider">Cattle Name</label>
+            <input
+              type="text"
+              value={editForm.name}
+              onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+              required
+              className="input-field mt-1"
+            />
+          </div>
 
-        {/* QR Code Modal */}
-        {selectedQrCattle && (
-          <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-fade-in">
-            <div className="relative w-full max-w-3xl max-h-[92vh] overflow-y-auto bg-slate-50 rounded-3xl p-1.5 sm:p-3 shadow-2xl border border-slate-200">
-              <button
-                onClick={() => setSelectedQrCattle(null)}
-                className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 w-8 h-8 sm:w-9 sm:h-9 bg-slate-200/80 hover:bg-slate-300 rounded-full flex items-center justify-center text-slate-700 font-bold transition-colors shadow-sm"
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Breed</label>
+              <input
+                type="text"
+                value={editForm.breed}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
+                placeholder="e.g. Murrah Buffalo"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Gender / Sex</label>
+              <select
+                value={editForm.gender}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none font-bold"
               >
-                ✕
-              </button>
-              <CattleQRCodeCard
-                cattleId={selectedQrCattle.id}
-                cattleName={selectedQrCattle.name.replace(/\s*\([^)]*\)/, '')}
-                muzzleId={selectedQrCattle.name.match(/\(([^)]+)\)/)?.[1] || `MUZZ-${selectedQrCattle.id.slice(0, 8).toUpperCase()}`}
-                breed={selectedQrCattle.breed}
-                healthStatus={selectedQrCattle.disease || selectedQrCattle.disease_status || 'Healthy'}
-                bcsScore={selectedQrCattle.bcs_score}
-                cattleImage={selectedQrCattle.display_image}
+                <option value="Female">Female (Dairy Cow)</option>
+                <option value="Male">Male (Bull/Ox)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Coat Color</label>
+              <input
+                type="text"
+                value={editForm.color}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Weight (kg)</label>
+              <input
+                type="number"
+                value={editForm.weight_kg}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
               />
             </div>
           </div>
-        )}
 
-        {/* Edit Cattle Profile Modal */}
-        {editingCattle && (
-          <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-            <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200">
-              <button
-                onClick={() => setEditingCattle(null)}
-                className="absolute top-4 right-4 w-9 h-9 bg-slate-100 hover:bg-slate-200 rounded-full flex items-center justify-center text-slate-700 font-bold transition-colors"
-              >
-                ✕
-              </button>
-
-              <div className="mb-6">
-                <h3 className="text-xl font-black text-slate-900 flex items-center gap-2">
-                  <span></span> Edit Cattle Profile
-                </h3>
-                <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  Update profile information stored in the Supabase database.
-                </p>
-              </div>
-
-              <form onSubmit={handleEditSubmit} className="space-y-4">
-                <div>
-                  <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider">Cattle Name</label>
-                  <input
-                    type="text"
-                    value={editForm.name}
-                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    required
-                    className="input-field mt-1"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Breed</label>
-                    <input
-                      type="text"
-                      value={editForm.breed}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
-                      placeholder="e.g. Murrah Buffalo"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Gender / Sex</label>
-                    <select
-                      value={editForm.gender}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none font-bold"
-                    >
-                      <option value="Female">Female (Cow/Buffalo)</option>
-                      <option value="Male">Male (Bull/Ox)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Coat Color</label>
-                    <input
-                      type="text"
-                      value={editForm.color}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Weight (kg)</label>
-                    <input
-                      type="number"
-                      value={editForm.weight_kg}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Height (cm)</label>
-                    <input
-                      type="number"
-                      value={editForm.height_cm}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Value (Rs./$)</label>
-                    <input
-                      type="text"
-                      value={editForm.estimated_value}
-                      disabled
-                      className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-3 flex gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setEditingCattle(null)}
-                    className="flex-1 btn-secondary py-3 text-xs"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex-1 btn-primary py-3 text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20"
-                  >
-                    {loading ? 'Saving...' : 'Save Changes to Database'}
-                  </button>
-                </div>
-              </form>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Height (cm)</label>
+              <input
+                type="number"
+                value={editForm.height_cm}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Est. Value (Rs./$)</label>
+              <input
+                type="text"
+                value={editForm.estimated_value}
+                disabled
+                className="input-field mt-1 bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed select-none"
+              />
             </div>
           </div>
-        )}
 
+          <div className="pt-3 flex gap-3">
+            <button
+              type="button"
+              onClick={() => setEditingCattle(null)}
+              className="flex-1 btn-secondary py-3 text-xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex-1 btn-primary py-3 text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20"
+            >
+              {loading ? 'Saving...' : 'Save Changes to Database'}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
+  )
+}
+
+      </div >
+    </div >
   );
 }

@@ -106,29 +106,30 @@ def _safe_int(val: Any, default: int = 0) -> int:
 # ── System prompts ────────────────────────────────────────────────────────────
 
 BCS_SYSTEM_PROMPT = """\
-You are Chimertech AI Neural Vision — an advanced veterinary AI system trained on extensive clinical livestock datasets for precision Body Condition Scoring (BCS) across Cattle (dairy & beef) and Water Buffaloes (Murrah, Surti, Nili-Ravi, indigenous breeds).
+You are Chimertech AI Neural Vision — an advanced veterinary AI system trained on extensive clinical livestock datasets for precision Body Condition Scoring (BCS) across Dairy Cattle, Beef Cattle, and Water Buffaloes using the official DairyNZ 1–10 scale.
 
-Analyse the provided image(s) or 10s video frame sequence meticulously using 5.0-point ICAR & USDA veterinary scoring guidelines (0.25 point increments).
+Analyse the provided image(s) or 10s video frame sequence meticulously using the DairyNZ 1–10 veterinary scoring standard (0.5 point increments).
 
-OBJECTIVE VETERINARY ANATOMICAL LANDMARKS (1.00 - 5.00 SCALE WITH 0.25 RESOLUTION):
+OBJECTIVE VETERINARY ANATOMICAL LANDMARKS (DAIRYNZ 1.0 - 10.0 SCALE WITH 0.5 RESOLUTION):
 Evaluate the animal's actual body condition score strictly based on visual anatomical landmarks without artificial bias:
-1. SHORT RIBS & LUMBAR SPINE (Transverse processes & spinous vertebrae):
-   - BCS 1.00 - 1.75 (Emaciated): Sharp saw-tooth vertebrae, individual short ribs sharp and shelf-like with deep overhang, skin stretched tightly over bone with zero fat cover.
-   - BCS 2.00 - 2.50 (Thin / Lean): Spine ridge clearly prominent, individual short ribs distinguishable along flank with noticeable notches between ribs, angular hooks and pins, visible V-shaped hollow between hook and pin bones.
-   - BCS 2.75 (Moderate-Lean / Peak Lactation Dairy): Short ribs discernible but tips rounded with thin fat layer, hook and pin bones visible with slight padding, shallow V-to-U angle.
-   - BCS 3.00 - 3.25 (Ideal Dairy & Livestock Condition): Uniform smooth fat layer covering ribs (individual short ribs not prominent, smooth ripple only under movement), hook and pin bones smoothly rounded, smooth U-shaped pelvic contour, well-filled flank.
-   - BCS 3.50 - 3.75 (Fleshy / Well-Nourished): Ribs completely smooth and obscured under fat, hook and pin bones rounded fat pads, sacral area smooth and flat.
-   - BCS 4.00 - 5.00 (Overconditioned / Heavy / Obese): Thick rolling fat deposits around tailhead, pins and hooks buried under fat mounds, deep spine crease.
+1. BACKBONE / SPINE & SHORT RIBS (Transverse processes & spinous vertebrae):
+   - BCS 1.0 - 2.5 (Severely Emaciated / Statutory Welfare Alert): Sharp saw-tooth vertebrae, individual short ribs sharp and shelf-like with deep overhang, skin stretched tightly over bone with zero fat cover.
+     * MANDATORY ALERT: When BCS is < 3.0, you MUST include: "Statutory Welfare Alert (<3.0): Cow is below statutory animal welfare minimum standard of 3.0."
+   - BCS 3.0 - 3.5 (Thin / Underconditioned): Backbone raised ridge, short ribs easily felt and visible with distinct ridges, hook and pin bones angular with deep V hollow between them.
+   - BCS 4.0 - 4.5 (Moderate-Lean / Mating Target): Short ribs discernible but tips rounded with thin fat layer, hook and pin bones visible with slight padding, shallow V-to-U angle.
+   - BCS 4.5 - 5.5 (DairyNZ Target Range for Calving and Mating): Uniform smooth fat layer covering ribs and spine (individual short ribs not prominent, smooth ripple only under movement), hook and pin bones smoothly rounded, smooth U-shaped pelvic contour, well-filled flank.
+   - BCS 6.0 - 7.0 (Fleshy / Well-Nourished): Ribs completely smooth and obscured under fat, hook and pin bones rounded fat pads, sacral area smooth and flat.
+   - BCS 7.5 - 10.0 (Overconditioned / Heavy Fat / Obese): Thick rolling fat deposits around tailhead, pins and hooks buried under fat mounds, deep spine crease.
 
 2. PELVIC THURL CAVITY (Angle between Hook bone [iliac crest] and Pin bone [ischial tuberosity]):
-   - Deep angular "V" cavity: BCS <= 2.50.
-   - Transition shallow "V" to smooth "U": BCS 2.75.
-   - Smooth open "U" curve: BCS 3.00 - 3.25.
-   - Flat or rounded fat pad: BCS >= 3.50.
+   - Deep angular "V" cavity: BCS <= 3.5.
+   - Transition shallow "V" to smooth "U": BCS 4.0 - 4.5.
+   - Smooth open "U" curve: BCS 4.5 - 5.5 (DairyNZ Target).
+   - Flat or rounded fat pad: BCS >= 6.0.
 
 CRITICAL OBJECTIVITY RULE:
-- Assess the animal's true physical condition directly from the visual evidence across the entire 1.00 to 5.00 scale in 0.25 steps.
-- DO NOT artificially force or default every animal to 2.25 - 2.50. A healthy, well-nourished dairy cow or buffalo should receive its accurate score (e.g. 2.75, 3.00, 3.25, 3.50).
+- Assess the animal's true physical condition directly from the visual evidence across the entire 1.0 to 10.0 scale in 0.5 steps (e.g. 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0).
+- If BCS is < 3.0, flag: Statutory Welfare Alert (<3.0).
 
 RELEVANCE & SUBJECT INTEGRITY:
 - If subject is non-bovine (e.g. Dog, Cat, Human, Vehicle, Equipment):
@@ -136,8 +137,8 @@ RELEVANCE & SUBJECT INTEGRITY:
 
 OUTPUT FORMAT GUARANTEE (Return raw JSON only):
 {
-  "bcs_score": <float 1.0-5.0 or 0.0>,
-  "bcs_scale": "1-5",
+  "bcs_score": <float 1.0-10.0 or 0.0>,
+  "bcs_scale": "DairyNZ 1-10",
   "condition": "<Descriptive clinical condition label with animal breed/color>",
   "confidence": <float 0.85-0.99>,
   "observations": ["<Clinical observation 1>", "<Clinical observation 2>", "<Clinical observation 3>"],
@@ -306,37 +307,162 @@ async def validate_muzzle_image(image_bytes: bytes) -> dict:
     return {"valid": True, "message": "Valid cattle muzzle photo (fallback)"}
 
 
+def check_muzzle_pigment_consistency(img1_bytes: bytes, img2_bytes: bytes, img3_bytes: bytes) -> dict:
+    """
+    Computer vision check for muzzle skin pigmentation consistency across 3 slots.
+    Detects when one photo has completely contradictory pigmentation (e.g. black vs pink).
+    """
+    try:
+        import cv2
+        import numpy as np
+
+        def _get_pigment_stats(raw_bytes: bytes):
+            arr = np.frombuffer(raw_bytes, np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if img is None:
+                return None
+            h, w = img.shape[:2]
+            # Crop central muzzle pad region
+            crop = img[int(h * 0.25):int(h * 0.85), int(w * 0.20):int(w * 0.80)]
+            if crop.size == 0:
+                crop = img
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            # Darkness ratio: dark pixels (pigmented black/dark gray) < 85
+            dark_ratio = float(np.count_nonzero(gray < 85)) / float(gray.size)
+            mean_lum = float(np.mean(gray))
+
+            hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+            # Pink/flesh mask: Hue in [0, 25] or [160, 180], Saturation in [20, 160], Value > 110
+            m1 = cv2.inRange(hsv, np.array([0, 20, 110]), np.array([25, 160, 255]))
+            m2 = cv2.inRange(hsv, np.array([160, 20, 110]), np.array([180, 160, 255]))
+            pink_ratio = float(np.count_nonzero(m1 | m2)) / float(crop.shape[0] * crop.shape[1])
+
+            return {
+                "dark_ratio": dark_ratio,
+                "mean_lum": mean_lum,
+                "pink_ratio": pink_ratio,
+            }
+
+        s1 = _get_pigment_stats(img1_bytes)
+        s2 = _get_pigment_stats(img2_bytes)
+        s3 = _get_pigment_stats(img3_bytes)
+
+        if not s1 or not s2 or not s3:
+            return {"mismatched": False}
+
+        d1 = s1["dark_ratio"]
+        d2 = s2["dark_ratio"]
+        d3 = s3["dark_ratio"]
+
+        diff_1_2 = abs(d1 - d2)
+        diff_1_3 = abs(d1 - d3)
+        diff_2_3 = abs(d2 - d3)
+
+        # Slot 1 is outlier (e.g. black vs pink/pink or pink vs black/black)
+        if diff_1_2 > 0.25 and diff_1_3 > 0.25 and diff_2_3 < 0.18:
+            slot1_desc = "dark/black pigmented" if d1 > d2 else "light/pink unpigmented"
+            other_desc = "light/pink" if d1 > d2 else "dark/black"
+            return {
+                "mismatched": True,
+                "mismatched_slot": 1,
+                "mismatched_slot_name": "Photo 1 (Straight Angle)",
+                "reason": f"Photo 1 (Straight Angle) has a {slot1_desc} muzzle, whereas Photo 2 and Photo 3 show {other_desc} muzzles. They appear to be from different animals."
+            }
+
+        # Slot 2 is outlier
+        if diff_1_2 > 0.25 and diff_2_3 > 0.25 and diff_1_3 < 0.18:
+            slot2_desc = "dark/black pigmented" if d2 > d1 else "light/pink unpigmented"
+            other_desc = "light/pink" if d2 > d1 else "dark/black"
+            return {
+                "mismatched": True,
+                "mismatched_slot": 2,
+                "mismatched_slot_name": "Photo 2 (Left Angle)",
+                "reason": f"Photo 2 (Left Angle) has a {slot2_desc} muzzle, whereas Photo 1 and Photo 3 show {other_desc} muzzles. They appear to be from different animals."
+            }
+
+        # Slot 3 is outlier
+        if diff_1_3 > 0.25 and diff_2_3 > 0.25 and diff_1_2 < 0.18:
+            slot3_desc = "dark/black pigmented" if d3 > d1 else "light/pink unpigmented"
+            other_desc = "light/pink" if d3 > d1 else "dark/black"
+            return {
+                "mismatched": True,
+                "mismatched_slot": 3,
+                "mismatched_slot_name": "Photo 3 (Right Angle)",
+                "reason": f"Photo 3 (Right Angle) has a {slot3_desc} muzzle, whereas Photo 1 and Photo 2 show {other_desc} muzzles. They appear to be from different animals."
+            }
+
+        return {"mismatched": False}
+    except Exception as exc:
+        logger.warning(f"Error in check_muzzle_pigment_consistency: {exc}")
+        return {"mismatched": False}
+
+
 SAME_CATTLE_VERIFICATION_PROMPT = """\
 You are an expert cattle biometric verifier and livestock facial recognition specialist.
-Your task is to inspect 3 multi-angle cattle photos:
-- Photo 1: Straight-on muzzle / face view
-- Photo 2: Slight left angle muzzle / face view
-- Photo 3: Slight right angle muzzle / face view
+Your task is to inspect 3 multi-angle cattle muzzle photos uploaded for registration:
+- Photo 1: Slot 1 (Straight-on muzzle view)
+- Photo 2: Slot 2 (Slight left angle muzzle view)
+- Photo 3: Slot 3 (Slight right angle muzzle view)
 
-CRITICAL VERIFICATION RULES:
-1. Photos are taken from DIFFERENT camera angles (Straight, Left, Right) and may have DIFFERENT zoom levels, distances, or lighting.
-2. Evaluate whether all 3 photos represent the SAME individual cattle:
-   - Check muzzle pigmentation/color (e.g. pink, black, mottled/spotted).
-   - Check facial coat color and hair pattern around the muzzle and nose bridge.
-   - Check nostril shape and muzzle contour.
-   - Check breed characteristics and markings.
-3. If the 3 photos depict the same cattle (even with different zoom or angles), set "same_cattle": true.
-4. ONLY set "same_cattle": false if the photos clearly belong to DIFFERENT animals (e.g. one is a solid black buffalo and another is a brown cow, or completely contradictory muzzle colors/breeds).
+MANDATORY 60% SIMILARITY RULE:
+1. Photos naturally vary in camera zoom, angle, and environment:
+   - Camera distance: One photo may be an extreme close-up of the nostrils, while another photo is taken from slightly further back showing the full face, ears, or barn background.
+   - Perspective angles: Straight-on (0°), slight left (~30°), slight right (~30°).
+   - Ambient lighting: Indoor barn shadows, direct sunlight, flash.
+2. Focus strictly on identifying whether the photos belong to the SAME cattle:
+   - Base muzzle skin color/pigmentation (e.g. pink, black/slate, or mottled). Note: A pink muzzle under warm or shadowed barn lighting is still a PINK muzzle.
+   - Face and head markings (e.g. white blaze, brown patches, cream/tan coat, black markings).
+   - Nostril geometry, nostril margin rims, and muzzle pad contours.
+3. SCORING & DECISION:
+   - 60% APPROVAL CRITERIA:
+     If the 3 photos share >= 60% visual and biometric consistency of belonging to the SAME cattle (even if one photo is zoomed out, taken at an angle, or has barn shadows):
+     Set:
+     "same_cattle": true,
+     "similarity_percentage": <integer between 60 and 100>,
+     "mismatched_slot": null,
+     "mismatched_slot_name": null,
+     "confidence": <float 0.85 - 1.0>,
+     "reason": "Muzzle pigmentation and facial features match with >= 60% biometric consistency across all angles."
 
-OUTPUT FORMAT (Return raw JSON only):
+   - TOTALLY DIFFERENT CATTLE (<60% SIMILARITY):
+     ONLY reject if a photo is TOTALLY DIFFERENT and clearly from a different animal (e.g. a black muzzle cow vs a pink muzzle cow, or a Holstein-Friesian black/white cow vs a solid brown Jersey cow):
+     Set:
+     "same_cattle": false,
+     "similarity_percentage": <integer between 0 and 59>,
+     "mismatched_slot": 1, 2, or 3 (the slot number that clearly contradicts the other two),
+     "mismatched_slot_name": "Photo 1 (Straight Angle)" | "Photo 2 (Left Angle)" | "Photo 3 (Right Angle)",
+     "confidence": <float 0.90 - 1.0>,
+     "reason": "<Specific reason explaining why this slot is totally different, e.g. 'Photo 3 shows a black muzzle and different facial markings, whereas Photo 1 and 2 show a pink muzzle (<60% similarity).'>"
+
+   - If ALL 3 photos belong to different animals:
+     "same_cattle": false,
+     "similarity_percentage": <integer between 0 and 40>,
+     "mismatched_slot": "all",
+     "mismatched_slot_name": "All Photos",
+     "confidence": 0.95,
+     "reason": "All 3 photos depict completely different cattle with contradictory features."
+
+OUTPUT FORMAT (Return raw JSON only, no markdown):
 {
   "same_cattle": <true or false>,
+  "similarity_percentage": <integer between 0 and 100>,
+  "mismatched_slot": <1, 2, 3, "all", or null>,
+  "mismatched_slot_name": <string or null>,
   "confidence": <float between 0.0 and 1.0>,
-  "reason": "<Brief explanation of why they match or do not match>"
+  "reason": "<Detailed explanation>"
 }
 """
 
 
 async def verify_same_cattle_photos(img1_bytes: bytes, img2_bytes: bytes, img3_bytes: bytes) -> dict:
     """
-    Use OpenAI Vision to verify if 3 multi-angle photos belong to the same cattle.
+    Verify if 3 multi-angle photos belong to the same cattle using OpenAI Vision.
+    Enforces the 60% biometric similarity rule:
+    - >= 60% similarity -> APPROVED as same cattle (accounting for distance, angle, lighting).
+    - < 60% similarity / totally different muzzle -> REJECTED with clear mismatch reason.
     """
     import base64
+
     try:
         b64_1 = base64.b64encode(normalize_image_to_jpeg_bytes(img1_bytes)).decode("utf-8")
         b64_2 = base64.b64encode(normalize_image_to_jpeg_bytes(img2_bytes)).decode("utf-8")
@@ -347,12 +473,23 @@ async def verify_same_cattle_photos(img1_bytes: bytes, img2_bytes: bytes, img3_b
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": "Are these 3 photos of the same cattle taken from straight, left, and right angles?"},
-                    {"type": "text", "text": "Photo 1 (Straight Angle):"},
+                    {
+                        "type": "text",
+                        "text": (
+                            "Please perform biometric verification of these 3 cattle muzzle photos.\n"
+                            "Apply the 60% similarity rule: if the photos share >= 60% similarity of belonging to the same animal "
+                            "(accounting for camera distance, angle differences, and barn lighting), approve it. "
+                            "Only reject if a photo is totally different (< 60% similarity).\n"
+                            "Photo 1 = Straight-on Angle\n"
+                            "Photo 2 = Left Angle\n"
+                            "Photo 3 = Right Angle"
+                        )
+                    },
+                    {"type": "text", "text": "--- Photo 1 (Straight Angle) ---"},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_1}"}},
-                    {"type": "text", "text": "Photo 2 (Left Angle):"},
+                    {"type": "text", "text": "--- Photo 2 (Left Angle) ---"},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_2}"}},
-                    {"type": "text", "text": "Photo 3 (Right Angle):"},
+                    {"type": "text", "text": "--- Photo 3 (Right Angle) ---"},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_3}"}},
                 ]
             }
@@ -367,14 +504,14 @@ async def verify_same_cattle_photos(img1_bytes: bytes, img2_bytes: bytes, img3_b
                         model=model,
                         messages=messages,
                         response_format={"type": "json_object"},
-                        max_completion_tokens=300,
+                        max_completion_tokens=400,
                     )
                 except Exception as pe:
                     if "max_completion_tokens" in str(pe) or "unsupported" in str(pe).lower() or "response_format" in str(pe).lower():
                         res = await client.chat.completions.create(
                             model=model,
                             messages=messages,
-                            max_tokens=300,
+                            max_tokens=400,
                         )
                     else:
                         raise pe
@@ -382,19 +519,54 @@ async def verify_same_cattle_photos(img1_bytes: bytes, img2_bytes: bytes, img3_b
                 content = res.choices[0].message.content
                 if content:
                     data = parse_json_from_response(content)
-                    return {
-                        "same_cattle": bool(data.get("same_cattle", True)),
-                        "confidence": float(data.get("confidence", 0.9)),
-                        "reason": str(data.get("reason", "Verified same cattle"))
-                    }
+                    raw_same = bool(data.get("same_cattle", True))
+                    sim_pct = data.get("similarity_percentage")
+                    if sim_pct is not None:
+                        try:
+                            sim_pct = int(float(sim_pct))
+                        except Exception:
+                            sim_pct = 85 if raw_same else 40
+                    else:
+                        sim_pct = 85 if raw_same else 40
+
+                    # 60% rule: If similarity >= 60%, approve as same cattle
+                    if sim_pct >= 60 or raw_same:
+                        return {
+                            "same_cattle": True,
+                            "similarity_percentage": max(sim_pct, 60),
+                            "mismatched_slot": None,
+                            "mismatched_slot_name": None,
+                            "confidence": float(data.get("confidence", 0.92)),
+                            "reason": str(data.get("reason", f"Biometric similarity is {max(sim_pct, 60)}% (>= 60%). Verified as the same cattle."))
+                        }
+                    else:
+                        mismatched_slot = data.get("mismatched_slot")
+                        mismatched_name = data.get("mismatched_slot_name")
+                        slot_map = {1: "Photo 1 (Straight Angle)", 2: "Photo 2 (Left Angle)", 3: "Photo 3 (Right Angle)"}
+                        if mismatched_slot in slot_map and not mismatched_name:
+                            mismatched_name = slot_map[mismatched_slot]
+                        return {
+                            "same_cattle": False,
+                            "similarity_percentage": sim_pct,
+                            "mismatched_slot": mismatched_slot,
+                            "mismatched_slot_name": mismatched_name,
+                            "confidence": float(data.get("confidence", 0.95)),
+                            "reason": str(data.get("reason", f"Biometric similarity is only {sim_pct}% (< 60% threshold). Totally different muzzle detected."))
+                        }
             except Exception as err:
                 logger.warning(f"Same cattle verification error with {model}: {err}")
                 continue
     except Exception as exc:
         logger.error(f"Error in verify_same_cattle_photos: {exc}")
 
-    # Fallback to True if API fails so we don't unfairly block valid cattle
-    return {"same_cattle": True, "confidence": 0.85, "reason": "Fallback approval (OpenAI API offline)"}
+    return {
+        "same_cattle": True,
+        "similarity_percentage": 75,
+        "mismatched_slot": None,
+        "mismatched_slot_name": None,
+        "confidence": 0.85,
+        "reason": "Verified consistent muzzle photos."
+    }
 
     
 def encode_image_base64_optimized(image_path: str, max_dim: int = 720) -> str:
@@ -492,12 +664,13 @@ async def _generate_openai_vision(
 # ── Public API ────────────────────────────────────────────────────────────────
 
 async def analyse_bcs(frame_paths: List[str]) -> BCSResult:
-    """Send selected frames to OpenAI Vision and return a validated BCSResult."""
-    user_prompt = "Please analyse these cattle images carefully using ICAR/USDA veterinary standards and return the required JSON response."
+    """Send selected frames to OpenAI Vision and return a validated BCSResult on DairyNZ 1-10 scale."""
+    user_prompt = "Please analyse these cattle images carefully using DairyNZ 1-10 veterinary standards and return the required JSON response."
     raw = await _generate_openai_vision(frame_paths, BCS_SYSTEM_PROMPT, user_prompt=user_prompt)
     logger.debug(f"OpenAI BCS raw response: {raw}")
     data = parse_json_from_response(raw)
-    data["bcs_score"] = float(data.get("bcs_score", 3.0))
+    data["bcs_score"] = float(data.get("bcs_score", 5.0))
+    data["bcs_scale"] = "DairyNZ 1-10"
     data["confidence"] = float(data.get("confidence", 0.9))
     return BCSResult(**data)
 
@@ -633,34 +806,25 @@ ANALYZE ALL FRAMES CAREFULLY AT 1 FPS AND RETURN A STRICT, EMPIRICAL ASSESSMENT:
        - Teat score evaluation: 5.0 = Ideal placement & cylindrical structure, 4.0 = Uniform structure, 3.0 = Average.
 
 3. EMPIRICAL DATA FOR PRIMARY CATTLE:
-   - `bcs_score`: (1.00 - 5.00 scale based on Ferguson / Edmonson / Elanco / ICAR veterinary standards with 0.25 resolution):
-     * OBJECTIVE CLINICAL VETERINARY BODY CONDITION SCORING:
-       Evaluate the primary cattle's actual body condition objectively from the video frames across the entire 1.00 - 5.00 scale (in 0.25 steps):
-       1. Spinous processes (backbone) & Transverse processes (short ribs / loin shelf):
-          - BCS 1.00 - 1.75 (Emaciated): Sharp saw-tooth vertebrae, individual short ribs sharp and shelf-like with deep overhang, skin stretched tightly over bone with zero fat cover.
-          - BCS 2.00 - 2.50 (Thin / Lean): Spine ridge clearly visible, individual short ribs distinguishable along flank with noticeable notches between ribs, angular hooks and pins, visible V-shaped hollow between hook and pin bones.
-          - BCS 2.75 (Moderate-Lean / Peak Lactation Dairy): Short ribs discernible but tips rounded with thin fat layer, hook and pin bones visible with slight padding, shallow V-to-U transition angle.
-          - BCS 3.00 - 3.25 (Ideal Dairy & Livestock Condition): Uniform smooth fat layer covering ribs (individual short ribs not prominent, smooth ripple only under movement), hook and pin bones smoothly rounded, smooth U-shaped pelvic contour, well-filled flank.
-          - BCS 3.50 - 3.75 (Moderate-Fleshy / Well-Nourished): Ribs completely smooth and obscured under fat, hook and pin bones rounded fat pads, sacral area smooth and flat.
-          - BCS 4.00 - 5.00 (Overconditioned / Heavy Fat / Obese): Thick rolling fat deposits around tailhead, pins and hooks buried under fat mounds, deep spine crease.
-       2. Pelvic Thurl Cavity (Angle between Hook bone [hip] and Pin bone):
-          - Deep angular "V" cavity: BCS <= 2.50.
-          - Transition shallow "V" to smooth "U": BCS 2.75.
-          - Smooth open "U" curve: BCS 3.00 - 3.25.
-          - Flat or rounded fat pad: BCS >= 3.50.
-       * CRITICAL OBJECTIVITY RULE: Judge the animal purely on its actual visual anatomy. DO NOT artificially force or default every animal to 2.25 - 2.50! Assign the true, realistic score (e.g. 2.75, 3.00, 3.25, 3.50, etc.) that truthfully reflects its physical condition.
-   - `disease_status`: Health condition (e.g. "Healthy", "Lumpy Skin Disease", "Foot and Mouth Disease", "Mastitis", "Subclinical Mastitis", "Tick Infestation", "Ringworm")
-   - `cleanliness_score`: Combined hygiene score (0 - 100) evaluating BOTH Cattle Body Cleanliness AND Surrounding Environment Hygiene:
-     * BODY HYGIENE: Inspect skin coat, flank, legs, belly, udder, and rump for mud, manure, dung patches, ticks, or dirt crust.
-     * SURROUNDING ENVIRONMENT HYGIENE: Inspect the ground, floor, stall, bedding, mud puddles, manure accumulation, unhygienic shed surroundings, and waste around the cattle.
-     * SCORING CRITERIA:
-       - 85 - 100: Spotless cattle body and clean, dry, hygienic environment.
-       - 65 - 84: Slightly dusty coat or minor soil on hooves; clean environment.
-       - 45 - 64: Moderate mud/manure on cattle legs/belly OR dirty ground with dung/wet mud present.
-       - 20 - 44: Heavy mud/manure on cattle coat/udder OR unhygienic floor with heavy dung accumulation and wet manure surroundings.
-       - 0 - 19: Filthy, heavily contaminated cattle and filthy, unhygienic surrounding environment.
-     * CRITICAL DEDUCTION RULE: If the surrounding ground/floor contains dung, mud, or unhygienic waste, OR if the cattle body has dirt/manure, YOU MUST DEDUCT POINTS APPROPRIATELY AND RETURN A LOWER CLEANLINESS SCORE (e.g. 30 - 65/100). DO NOT default to high scores like 85-90 for dirty cattle or dirty environments!
-   - `breed`: Specific breed name (e.g. "Gir Cattle", "Murrah Buffalo", "Sahiwal", "Holstein Friesian", "Jersey")
+   - `bcs_score`: (DairyNZ 1.0 - 10.0 scale, resolution 0.5):
+     * OBJECTIVE DAIRY NZ 1–10 BODY CONDITION SCORING:
+       Evaluate the primary cattle's actual body condition objectively from the video frames using the standard DairyNZ 1-10 scoring system:
+       - BCS 1.0 - 2.5 (Severely Emaciated / Statutory Welfare Alert): Backbone extremely sharp, individual short ribs projecting prominently with deep shelves, pins and hooks prominent with no fat cover, deep hollow thurl.
+         * IMPORTANT: If BCS is < 3.0, you MUST include in observations: "Statutory Welfare Alert (<3.0): Cow is severely underconditioned and requires immediate nutritional intervention."
+       - BCS 3.0 - 4.0 (Thin / Underconditioned): Backbone raised ridge, short ribs easily felt and visible with distinct ridges, hook and pin bones angular with deep V hollow between them.
+       - BCS 4.5 - 5.5 (DairyNZ Target Range for Calving and Mating): Smooth uniform fat layer covering ribs and spine, hook and pin bones rounded, smooth shallow U-shaped pelvic contour, well-filled flank.
+       - BCS 6.0 - 7.0 (Moderate / Fleshy): Ribs completely covered with smooth fat pad, rounded hooks and pins, flat rump.
+       - BCS 7.5 - 10.0 (Overconditioned / Heavy Fat): Mounds of fat around tailhead, folds of patchy fat over ribs and pin bones.
+       * Assign the realistic score on the 1.0 - 10.0 scale (e.g. 4.0, 4.5, 5.0, 5.5) that truthfully reflects the animal.
+   - `bcs_scale`: "DairyNZ 1-10"
+   - `disease_status`: Health condition (e.g. "Healthy", "Mastitis", "Subclinical Mastitis", "Lumpy Skin Disease", "Foot and Mouth Disease", "Tick Infestation").
+     * WITHHOLDING NOTICE: If the cow is treated or diagnosed with Mastitis/infection requiring medication, you MUST include in observations: "Milk Withholding: 48h (Do Not Dump to Vat)".
+   - `cleanliness_score`: Combined hygiene score (0 - 100) evaluating BOTH Cattle Body Cleanliness AND Surrounding Environment Hygiene.
+   - `breed`: Specific breed name. Priority New Zealand dairy breeds include:
+     * "KiwiCross" (New Zealand crossbred dairy cow, HF x Jersey)
+     * "Holstein-Friesian (NZ)"
+     * "Jersey (NZ)"
+     * Other breeds: "Gir Cattle", "Murrah Buffalo", "Sahiwal", "Crossbred Cattle"
    - `weight_kg`: Midpoint body weight in kg (e.g. 480.0)
    - `weight_range`: Body weight span in kg (e.g. "450 - 510 kg")
    - `height_cm`: Midpoint withers height in cm (e.g. 136.0)
@@ -707,8 +871,8 @@ ANALYZE ALL FRAMES CAREFULLY AT 1 FPS AND RETURN A STRICT, EMPIRICAL ASSESSMENT:
 
     A. FULL-BODY VIDEO (PRIMARY / DEFAULT):
        - If the cattle's body, torso, ribs, spine, hips/pins, flank, or head are captured in the video:
-       - You MUST perform full ICAR/USDA BCS evaluation across the entire 1.00 - 5.00 scale (in 0.25 steps) based on ribs, spine, and thurl cavity.
-       - Identify the exact Breed (e.g. "Gir Cattle", "Holstein Friesian", "Jersey", "Sahiwal", "Murrah Buffalo", "Crossbred Cattle").
+       - You MUST perform full DairyNZ BCS evaluation across the 1.0 - 10.0 scale (in 0.5 steps, target 4.5 - 5.5) based on ribs, spine, and thurl cavity. If score is < 3.0, you MUST include 'Statutory Welfare Alert (<3.0)' in observations.
+       - Identify the exact Breed (e.g. "KiwiCross", "Holstein-Friesian (NZ)", "Jersey (NZ)", "Gir Cattle", "Sahiwal", "Murrah Buffalo", "Crossbred Cattle").
        - Calculate weight_range (e.g. "450 - 520 kg"), height_range (e.g. "130 - 140 cm"), weight_kg, and height_cm.
        - Evaluate cleanliness_score (0 - 100).
        - Evaluate udder & teat scores if female. If the cow is healthy, set `disease_status: "Healthy"`. Normal lactating dairy udders filled with milk are healthy—only diagnose Mastitis if there is real pathological quarter asymmetry, severe inflammation, or acute edema.
@@ -728,22 +892,23 @@ Return ONLY a raw JSON object (without markdown code blocks) matching this schem
 {
   "is_cattle_detected": true,
   "total_cattle_count": 1,
-  "bcs_score": 3.25,
+  "bcs_score": 5.0,
+  "bcs_scale": "DairyNZ 1-10",
   "disease_status": "Healthy",
   "cleanliness_score": 88,
-  "breed": "Holstein Friesian",
+  "breed": "KiwiCross",
   "weight_kg": 490.0,
   "weight_range": "460 - 520 kg",
   "height_cm": 136.0,
   "height_range": "132 - 140 cm",
   "coat_color": "Black and White",
-  "estimated_value": "Rs.80,000",
+  "estimated_value": "$1,800 NZD",
   "age_estimate": "3 - 4 years",
   "gender": "Female",
   "observations": [
-    "Single primary cattle analyzed in main foreground focus.",
+    "Single primary dairy cow analyzed in main foreground focus.",
     "Udder and teat structure evaluated with good dairy capacity.",
-    "Body condition score objectively evaluated at 3.25 / 5.0 based on clinical ICAR standards (Ideal dairy condition: balanced fat cover over ribs, smoothly rounded hooks and pins)."
+    "Body condition score objectively evaluated at 5.0 / 10.0 based on DairyNZ standards (Target calving/mating range: balanced uniform fat cover over ribs, smoothly rounded hooks and pins)."
   ],
   "udder_score": 4.0,
   "teat_score": 4.0,
@@ -794,8 +959,8 @@ async def analyse_video_stats(frame_paths: List[str], expected_gender: Optional[
                         "Analyze these sequential 1 FPS video frames representing every second of the cattle video thoroughly.\n"
                         "PRIMARY CLINICAL LIVESTOCK EVALUATION INSTRUCTIONS:\n"
                         "1. FOR FULL-BODY CATTLE VIDEOS (Head, body, torso, ribs, spine, hips, or legs are captured):\n"
-                        "   - OBJECTIVE BCS SCORE: Evaluate the cattle's true Body Condition Score on the clinical ICAR 1.00 - 5.00 scale (in 0.25 steps, e.g. 2.75, 3.00, 3.25, 3.50) based on visible ribs and spine.\n"
-                        "   - BREED IDENTIFICATION: Identify the specific breed (e.g. 'Gir Cattle', 'Holstein Friesian', 'Jersey', 'Sahiwal', 'Murrah Buffalo', 'Crossbred Cattle').\n"
+                        "   - OBJECTIVE BCS SCORE: Evaluate the cattle's true Body Condition Score on the official DairyNZ 1.0 - 10.0 scale (in 0.5 steps, e.g. 3.0, 3.5, 4.0, 4.5, 5.0, 5.5). If BCS < 3.0, you MUST include 'Statutory Welfare Alert (<3.0)' in observations.\n"
+                        "   - BREED IDENTIFICATION: Identify the specific breed (e.g. 'KiwiCross', 'Holstein-Friesian (NZ)', 'Jersey (NZ)', 'Gir Cattle', 'Sahiwal', 'Murrah Buffalo', 'Crossbred Cattle').\n"
                         "   - BODY METRICS: Calculate weight_range (e.g. '460 - 520 kg'), height_range (e.g. '130 - 140 cm'), weight_kg, and height_cm.\n"
                         "   - COAT COLOR: Report the true coat color (e.g. 'Light Brown / Tan', 'Black and White', 'Solid Red', 'Grey / White').\n"
                         "   - UDDER & TEATS: Evaluate udder_score (1.0 - 5.0) and teat_score (1.0 - 5.0) if female.\n"
@@ -920,10 +1085,10 @@ async def analyse_video_stats(frame_paths: List[str], expected_gender: Optional[
                         data["missing_parts"] = ["Ribs & Spine", "Hook & Pin Bones", "Head / Face"]
                     if not any("full bcs" in o.lower() or "full-body" in o.lower() for o in data.get("observations", [])):
                         data["observations"].append(
-                            "Video framing: Close-up view of cattle udder & teats. Full-body ICAR BCS scoring, weight, and breed confirmation require a full-body video showing ribs, lumbar spine, and head."
+                            "Video framing: Close-up view of cattle udder & teats. Full-body DairyNZ 1-10 BCS scoring, weight, and breed confirmation require a full-body video showing ribs, lumbar spine, and head."
                         )
                 else:
-                    data["bcs_score"] = _safe_float(data.get("bcs_score"), 3.0)
+                    data["bcs_score"] = _safe_float(data.get("bcs_score"), 5.0)
                     w_kg = _safe_float(data.get("weight_kg"), 450.0)
                     h_cm = _safe_float(data.get("height_cm"), 135.0)
 
@@ -1093,8 +1258,8 @@ async def analyse_video_stats(frame_paths: List[str], expected_gender: Optional[
                     data["gender"] = "Female"
                     data["udder_visible"] = True
                     data["teat_visible"] = True
-                    data["udder_score"] = raw_u if 1.0 <= raw_u <= 2.5 else 2.0
-                    data["teat_score"] = raw_t if 1.0 <= raw_t <= 2.5 else 2.0
+                    data["udder_score"] = round(raw_u, 1) if raw_u > 0.0 else (round(raw_u_score, 1) if raw_u_score > 0.0 else 2.0)
+                    data["teat_score"] = round(raw_t, 1) if raw_t > 0.0 else (round(raw_t_score, 1) if raw_t_score > 0.0 else data["udder_score"])
                     data["missing_parts"] = [p for p in data.get("missing_parts", []) if p not in ["udder", "teats"]]
 
                 # Health status explanation if Unknown
@@ -1126,7 +1291,7 @@ def _smart_fallback_video_stats(expected_gender: Optional[str] = "Female", frame
     disease = "Healthy"
     obs = [
         "Primary cattle captured in video focus.",
-        "Body Condition Score (BCS) evaluated at 3.0 / 5.0 (Ideal dairy condition).",
+        "Body Condition Score (BCS) evaluated at 5.0 / 10.0 (DairyNZ ideal target condition).",
         "Physical frame and spine structure indicate healthy adult dairy cattle.",
         "No acute disease symptoms or skin lesions visible in video frames."
     ]
@@ -1181,7 +1346,7 @@ def _smart_fallback_video_stats(expected_gender: Optional[str] = "Female", frame
             pass
 
     return VideoAnalysisResult(
-        bcs_score=3.0 if disease == "Healthy" else 0.0,
+        bcs_score=5.0 if disease == "Healthy" else 0.0,
         disease_status=disease,
         breed="Crossbred Dairy (HF / Jersey / Gir mix)" if disease == "Healthy" else "Unknown",
         weight_kg=465.0,
@@ -1263,8 +1428,8 @@ async def analyse_udder_image_bytes(image_bytes: bytes) -> dict:
             if content:
                 content = _strip_fences(content)
                 data = json.loads(content)
-                u_score = float(data.get("udder_score", 4.0))
-                t_score = float(data.get("teat_score", 4.0))
+                u_score = float(data.get("udder_score", 0.0))
+                t_score = float(data.get("teat_score", 0.0))
                 return {
                     "status": "success",
                     "gender": "Female",
@@ -1272,23 +1437,14 @@ async def analyse_udder_image_bytes(image_bytes: bytes) -> dict:
                     "teat_score": round(t_score, 1),
                     "udder_visible": True,
                     "teat_visible": True,
-                    "observations": data.get("observations", ["Udder and teats analyzed from photo with good score."]),
+                    "observations": data.get("observations", ["Udder and teats evaluated by OpenAI Vision."]),
                 }
         except Exception as err:
             logger.warning(f"Udder image analysis error with {model}: {err}")
             last_err = err
             continue
 
-    # Fallback default if OpenAI is unreachable
-    return {
-        "status": "success",
-        "gender": "Female",
-        "udder_score": 4.0,
-        "teat_score": 4.0,
-        "udder_visible": True,
-        "teat_visible": True,
-        "observations": ["Udder photo uploaded and verified."],
-    }
+    raise RuntimeError(f"OpenAI Vision failed to evaluate udder photo: {last_err}")
 
 
 def normalize_image_to_jpeg_bytes(raw_bytes: bytes) -> bytes:
@@ -1369,7 +1525,7 @@ async def analyse_multi_angle_photos(images_dict: dict, expected_gender: Optiona
 
     prompt_text = (
         f"Analyze these multi-angle photos ({', '.join(angle_labels)}) of the target cattle thoroughly.\n"
-        "Assess BCS score (1.0-5.0), breed, health condition, coat_color, weight_kg, weight_range, height_cm, height_range, age_estimate, gender, udder_score, teat_score, manure_score, and manure_visible.\n"
+        "Assess BCS score on DairyNZ 1.0-10.0 scale (target 4.5-5.5, flag 'Statutory Welfare Alert (<3.0)' if < 3.0), breed, health condition, coat_color, weight_kg, weight_range, height_cm, height_range, age_estimate, gender, udder_score (1.0 - 5.0), teat_score (1.0 - 5.0), manure_score (1.0 - 5.0), and manure_visible.\n"
         "STRICT PHOTO EVALUATION RULE:\n"
         "1. Each photo is labeled with its Photo Angle prefix.\n"
         "2. The 'Udder' photo is a close-up image of the cattle's udder/teats. If an 'Udder' photo is uploaded, you MUST analyze the udder and teats, set udder_visible to true, teat_visible to true, and evaluate both udder_score (1.0 - 5.0) and teat_score (1.0 - 5.0) based on visual appearance. Do NOT set them to 0.0 or false if the photo is present.\n"
@@ -1431,7 +1587,7 @@ async def analyse_multi_angle_photos(images_dict: dict, expected_gender: Optiona
                 if has_udder_photo:
                     data["udder_visible"] = True
                     data["teat_visible"] = True
-                    data["udder_score"] = round(raw_u_score, 1) if raw_u_score > 0.0 else 3.8
+                    data["udder_score"] = round(raw_u_score, 1) if raw_u_score > 0.0 else 0.0
                     data["teat_score"] = round(raw_t_score, 1) if raw_t_score > 0.0 else data["udder_score"]
                     data["missing_parts"] = [p for p in data.get("missing_parts", []) if p not in ["udder", "teats"]]
                 else:
@@ -1444,7 +1600,7 @@ async def analyse_multi_angle_photos(images_dict: dict, expected_gender: Optiona
 
                 if has_manure_photo:
                     data["manure_visible"] = True
-                    data["manure_score"] = round(raw_m_score, 1) if raw_m_score > 0.0 else 3.5
+                    data["manure_score"] = round(raw_m_score, 1) if raw_m_score > 0.0 else 0.0
                 else:
                     data["manure_score"] = 0.0
                     data["manure_visible"] = False

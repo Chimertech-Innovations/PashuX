@@ -132,6 +132,15 @@ export function translateOutput(val: any, lang: Language): string {
   }
 
   // Breeds
+  if (lower.includes('kiwicross') || lower.includes('kiwi cross')) {
+    return 'KiwiCross';
+  }
+  if (lower.includes('holstein') && lower.includes('(nz)')) {
+    return 'Holstein-Friesian (NZ)';
+  }
+  if (lower.includes('jersey') && lower.includes('(nz)')) {
+    return 'Jersey (NZ)';
+  }
   if (lower.includes('crossbred') || lower.includes('mix')) {
     return dict['val_Crossbred_Cattle'] || str;
   }

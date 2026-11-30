@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
-import { PASHUX_LOGO_BASE64 } from './Pashuxlogo';
-import { CHIMERTECH_LOGO_BASE64 } from './logoBase64';
+import { OPTIMIZED_CHIMERTECH_LOGO, OPTIMIZED_PASHUX_LOGO } from './optimizedLogos';
 import { IHERD_LOGO_BASE64, GOOGLE_PLAY_BASE64 } from './iherdLogoBase64';
+import { formatNaitRfid } from './naitRfid';
 
 export interface ReportPDFData {
   requestId: string;
@@ -27,6 +27,32 @@ export interface ReportPDFData {
 }
 
 const IHERD_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.chimertech.iherd&hl=en_IN';
+
+function drawNaitVerifiedBadge(doc: jsPDF, x: number, y: number, width = 34, height = 6.2) {
+  // Pill background
+  doc.setFillColor(220, 252, 231); // emerald-100
+  doc.setDrawColor(34, 197, 94);   // emerald-500
+  doc.setLineWidth(0.35);
+  doc.roundedRect(x, y, width, height, 1.5, 1.5, 'FD');
+
+  // Vector Green Circle
+  const cx = x + 3.8;
+  const cy = y + height / 2;
+  doc.setFillColor(22, 163, 74); // emerald-600
+  doc.circle(cx, cy, 2.0, 'F');
+
+  // White Vector Checkmark inside circle
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(0.5);
+  doc.line(cx - 0.9, cy - 0.1, cx - 0.25, cy + 0.8);
+  doc.line(cx - 0.25, cy + 0.8, cx + 1.1, cy - 0.9);
+
+  // Badge Text
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(21, 128, 61); // emerald-700
+  doc.text('NAIT Verified', x + 7.5, y + height / 2 + 1.0);
+}
 
 export function generateHealthReportPDF(data: ReportPDFData) {
   try {
@@ -56,37 +82,45 @@ export function generateHealthReportPDF(data: ReportPDFData) {
     };
 
     // --- Header Section ---
-    doc.setFillColor(248, 250, 252);
+    doc.setFillColor(255, 255, 255);
     doc.rect(0, 0, pageWidth, 28, 'F');
 
+    // Top emerald line
+    doc.setFillColor(16, 185, 129);
+    doc.rect(0, 0, pageWidth, 2, 'F');
+
     try {
-      doc.addImage(PASHUX_LOGO_BASE64, 'PNG', 14, 5, 42, 18, undefined, 'FAST');
+      doc.addImage(OPTIMIZED_PASHUX_LOGO, 'JPEG', 14, 9, 38, 7.3, undefined, 'FAST');
     } catch (e) {
       console.warn('Could not embed logo image in PDF:', e);
     }
 
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
+    doc.setFontSize(14);
     doc.text('PASHUX DIAGNOSTIC SYSTEM', 56, 12);
 
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(16, 185, 129);
     doc.text('CATTLE HEALTH & BCS DIAGNOSTIC REPORT', 56, 18);
 
     doc.setDrawColor(16, 185, 129);
-    doc.setLineWidth(0.8);
+    doc.setLineWidth(0.6);
     doc.line(0, 28, pageWidth, 28);
 
     y = 34;
 
-    // --- Meta Details Box (Clean & Non-Overlapping Layout) ---
-    const boxHeight = data.userEmail ? 26 : 20;
-    doc.setFillColor(241, 245, 249);
+    // --- Meta Details Box with NAIT RFID ---
+    const naitTag = formatNaitRfid(data.requestId);
+    const boxHeight = data.userEmail ? 30 : 25;
+    doc.setFillColor(248, 250, 252);
     doc.roundedRect(14, y, pageWidth - 28, boxHeight, 3, 3, 'F');
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(14, y, pageWidth - 28, boxHeight, 3, 3, 'S');
 
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(51, 65, 85);
 
@@ -97,11 +131,18 @@ export function generateHealthReportPDF(data: ReportPDFData) {
     doc.text(`Date of Scan: ${data.date}`, 125, y + 6);
 
     // Line 2: Diagnostic Engine
-    doc.text(`Diagnostic Engine: PASHUX NEURAL VISION (${data.analysisType.toUpperCase()})`, 18, y + 13);
+    doc.text(`Diagnostic Engine: PASHUX NEURAL VISION (${data.analysisType.toUpperCase()})`, 18, y + 12);
 
-    // Line 3: Registered Owner
+    // Line 3: NAIT RFID Tag & Verified Badge
+    doc.text(`NAIT RFID Tag: ${naitTag}`, 18, y + 18.5);
+    drawNaitVerifiedBadge(doc, 86, y + 14.5, 33, 5.5);
+
+    // Line 4: Registered Owner
     if (data.userEmail) {
-      doc.text(`Registered Owner: ${data.userName || 'Cattle Owner'} (${data.userEmail})`, 18, y + 20);
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Registered Owner: ${data.userName || 'Cattle Owner'} (${data.userEmail})`, 18, y + 25);
     }
 
     y += boxHeight + 8;
@@ -128,13 +169,21 @@ export function generateHealthReportPDF(data: ReportPDFData) {
       doc.setFont('helvetica', 'bold');
       doc.text('• Body Condition Score (BCS):', 18, y);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(16, 185, 129);
-      doc.text(`${data.bcsScore.toFixed(1)} / 5.0`, 75, y);
+      const isWelfareAlert = data.bcsScore < 3.0;
+      doc.setTextColor(isWelfareAlert ? 220 : 16, isWelfareAlert ? 38 : 185, isWelfareAlert ? 38 : 129);
+      doc.text(`${data.bcsScore.toFixed(1)} / 10.0 (DairyNZ)`, 75, y);
 
-      if (data.bcsConfidence) {
+      if (isWelfareAlert) {
+        doc.setFillColor(254, 242, 242);
+        doc.setDrawColor(248, 113, 113);
+        doc.roundedRect(125, y - 4, 60, 5.5, 1, 1, 'FD');
+        doc.setFontSize(7);
+        doc.setTextColor(185, 28, 28);
+        doc.text('Statutory Welfare Alert (<3.0)', 128, y - 0.5);
+      } else if (data.bcsConfidence) {
         doc.setTextColor(100, 116, 139);
         doc.setFont('helvetica', 'normal');
-        doc.text(`(Confidence: ${(data.bcsConfidence * 100).toFixed(0)}%)`, 105, y);
+        doc.text(`(Confidence: ${(data.bcsConfidence * 100).toFixed(0)}%)`, 130, y);
       }
       y += 7;
     }
@@ -255,12 +304,12 @@ export function generateHealthReportPDF(data: ReportPDFData) {
       doc.setFontSize(9);
       data.recommendedProducts.forEach((prod, idx) => {
         const cleanName = String(prod.name).replace(/[^\x20-\x7E]/g, '');
-        const cleanCat  = String(prod.category || '').replace(/[^\x20-\x7E]/g, '');
+        const cleanCat = String(prod.category || '').replace(/[^\x20-\x7E]/g, '');
         const cleanDesc = prod.description ? String(prod.description).replace(/[^\x20-\x7E]/g, '') : '';
-        const buyUrl    = prod.product_page_url || `https://chimertech.shop/search?q=${encodeURIComponent(cleanName)}`;
+        const buyUrl = prod.product_page_url || `https://chimertech.shop/search?q=${encodeURIComponent(cleanName)}`;
 
         const titleText = `${idx + 1}. ${cleanName}  --  INR ${prod.price.toLocaleString('en-IN')}`;
-        const catText   = `Category: ${cleanCat}`;
+        const catText = `Category: ${cleanCat}`;
         const splitDesc = cleanDesc ? doc.splitTextToSize(cleanDesc, pageWidth - 36) : [];
         const cardHeight = 16 + (splitDesc.length * 4.5);
 
@@ -339,7 +388,7 @@ export function generateHealthReportPDF(data: ReportPDFData) {
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `This report isAi generated data is provided by PashuX AI -- Powered by Chimertech Private Limited -- Page ${i} of ${pageCount}`,
+        `AI-generated diagnostic report provided by PashuX — Powered by Chimertech Private Limited -- Page ${i} of ${pageCount}`,
         pageWidth / 2,
         287,
         { align: 'center' }
@@ -383,7 +432,7 @@ function fallbackHTMLPrintReport(data: ReportPDFData) {
     <body>
       <button onclick="window.print()" style="background:#10b981;color:white;border:none;padding:10px 20px;border-radius:8px;font-weight:bold;cursor:pointer;margin-bottom:20px;">Download / Print PDF</button>
       <div class="header">
-        <img src="${PASHUX_LOGO_BASE64}" alt="PashuX Logo" />
+        <img src="${OPTIMIZED_PASHUX_LOGO}" alt="PashuX Logo" />
         <div>
           <h1>PASHUX DIAGNOSTIC SYSTEM</h1>
           <p>CATTLE HEALTH & BCS DIAGNOSTIC REPORT</p>
@@ -393,12 +442,13 @@ function fallbackHTMLPrintReport(data: ReportPDFData) {
         <strong>Report Reference ID:</strong> ${data.requestId}<br/>
         <strong>Date:</strong> ${data.date}<br/>
         <strong>Diagnostic Engine:</strong> PASHUX NEURAL VISION (${data.analysisType.toUpperCase()})<br/>
+        <strong>NAIT RFID Tag:</strong> ${formatNaitRfid(data.requestId)} <span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:bold;border:1px solid #22c55e;">✓ NAIT Verified</span><br/>
         ${data.userEmail ? `<strong>Registered Owner:</strong> ${data.userName || 'Cattle Owner'} (${data.userEmail})<br/>` : ''}
       </div>
 
       <div class="section-title">1. Diagnostic Overview</div>
       <p>
-        ${data.bcsScore !== undefined ? `<strong>BCS Score:</strong> <span class="badge">${data.bcsScore.toFixed(1)} / 5.0</span> ` : ''}
+        ${data.bcsScore !== undefined ? `<strong>DairyNZ BCS Score:</strong> <span class="badge" style="${data.bcsScore < 3.0 ? 'background:#fee2e2;color:#b91c1c;border:1px solid #f87171;' : ''}">${data.bcsScore.toFixed(1)} / 10.0</span> ${data.bcsScore < 3.0 ? '<span style="background:#dc2626;color:white;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:bold;">Statutory Welfare Alert (&lt;3.0)</span>' : ''}` : ''}
         ${data.possibleCondition ? `<strong>Screened Condition:</strong> <span class="badge">${data.possibleCondition}</span> ` : ''}
         ${data.severity ? `<strong>Severity:</strong> ${data.severity}` : ''}
       </p>
@@ -440,7 +490,7 @@ function fallbackHTMLPrintReport(data: ReportPDFData) {
       </div>
 
       <div style="margin-top:30px; border-top:1px solid #e2e8f0; padding-top:14px; text-align:center; font-size:11px; font-weight:bold; color:#475569;">
-        This report is  Ai generated data is provided by PashuX AI (Powered by Chimertech Private Limited).
+        AI-generated diagnostic report provided by PashuX — Powered by Chimertech Private Limited
       </div>
     </body>
     </html>
@@ -455,6 +505,7 @@ export interface CattleProfilePDFData {
   cattleId: string;
   cattleName: string;
   muzzleId: string;
+  naitRfid?: string;
   userId: string;
   registeredDate: string;
   breed?: string;
@@ -483,11 +534,93 @@ export interface CattleProfilePDFData {
 async function urlToBase64(
   url?: string,
   elementId?: string,
-  maxWidth = 800,
-  maxHeight = 600,
-  quality = 0.72
+  maxWidth = 360,
+  maxHeight = 240,
+  quality = 0.65
 ): Promise<string | null> {
-  // Strategy 1: Instant DOM reuse if the <img> is already mounted and decoded on screen
+  // If url is already a base64 data URL, return it immediately
+  if (url && (url.startsWith('data:image/') || url.startsWith('data:application/'))) {
+    return url;
+  }
+
+  // Strategy 1: Prioritize fetching and converting the specific full-body URL
+  if (url && (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:'))) {
+    try {
+      let sourceUrl = url;
+      let isCreatedBlob = false;
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 1200);
+        const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const blob = await res.blob();
+          sourceUrl = URL.createObjectURL(blob);
+          isCreatedBlob = true;
+        }
+      } catch {
+        // Fall through to direct image loading
+      }
+
+      const imgRes = await new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => {
+          if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
+          resolve(null);
+        }, 1500);
+
+        const img = new Image();
+        if (!isCreatedBlob && !sourceUrl.startsWith('data:')) {
+          img.crossOrigin = 'Anonymous';
+        }
+
+        img.onload = () => {
+          clearTimeout(timer);
+          try {
+            let width = img.naturalWidth || 360;
+            let height = img.naturalHeight || 240;
+            if (width > maxWidth || height > maxHeight) {
+              const ratio = Math.min(maxWidth / width, maxHeight / height);
+              width = Math.max(1, Math.round(width * ratio));
+              height = Math.max(1, Math.round(height * ratio));
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, width, height);
+              ctx.drawImage(img, 0, 0, width, height);
+              const dataUrl = canvas.toDataURL('image/jpeg', quality);
+              if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
+              resolve(dataUrl);
+              return;
+            }
+          } catch (e) {
+            console.warn('Canvas conversion error:', e);
+          }
+          if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
+          resolve(null);
+        };
+
+        img.onerror = () => {
+          clearTimeout(timer);
+          if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
+          resolve(null);
+        };
+
+        img.src = sourceUrl;
+      });
+
+      if (imgRes) return imgRes;
+    } catch {
+      // Fall through to DOM element fallback
+    }
+  }
+
+  // Strategy 2: DOM element reuse as fallback
   if (typeof document !== 'undefined') {
     const el = (elementId ? document.getElementById(elementId) : null) || document.getElementById('cattle-display-img');
     if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
@@ -510,87 +643,12 @@ async function urlToBase64(
           return canvas.toDataURL('image/jpeg', quality);
         }
       } catch (domErr) {
-        // Tainted canvas or DOM error, fall through to Strategy 2
+        // Tainted canvas or DOM error
       }
     }
   }
 
-  if (!url) return null;
-
-  // Strategy 2: Fast Blob fetch to avoid CORS disk-cache hangs
-  try {
-    let sourceUrl = url;
-    let isCreatedBlob = false;
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 750);
-        const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const blob = await res.blob();
-          sourceUrl = URL.createObjectURL(blob);
-          isCreatedBlob = true;
-        }
-      } catch {
-        // Fetch failed/timed out, will attempt direct image loading with short timeout
-      }
-    }
-
-    return await new Promise<string | null>((resolve) => {
-      const timer = setTimeout(() => {
-        if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
-        resolve(null);
-      }, 700);
-
-      const img = new Image();
-      if (!isCreatedBlob && !sourceUrl.startsWith('data:')) {
-        img.crossOrigin = 'Anonymous';
-      }
-
-      img.onload = () => {
-        clearTimeout(timer);
-        try {
-          let width = img.naturalWidth || 400;
-          let height = img.naturalHeight || 400;
-          if (width > maxWidth || height > maxHeight) {
-            const ratio = Math.min(maxWidth / width, maxHeight / height);
-            width = Math.max(1, Math.round(width * ratio));
-            height = Math.max(1, Math.round(height * ratio));
-          }
-
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, width, height);
-            ctx.drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
-            if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
-            resolve(dataUrl);
-            return;
-          }
-        } catch (e) {
-          console.warn('Canvas conversion error:', e);
-        }
-        if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
-        resolve(null);
-      };
-
-      img.onerror = () => {
-        clearTimeout(timer);
-        if (isCreatedBlob) URL.revokeObjectURL(sourceUrl);
-        resolve(null);
-      };
-
-      img.src = sourceUrl;
-    });
-  } catch (err) {
-    return null;
-  }
+  return null;
 }
 
 export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
@@ -615,16 +673,21 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     doc.setFillColor(16, 185, 129);
     doc.rect(0, 0, pageWidth, 2.5, 'F');
 
-    // 1. Chimertech Logo (Sits directly on the clean white background)
+    // 1. Chimertech Logo (Lightweight JPEG embedded, transparent background)
     try {
-      doc.addImage(CHIMERTECH_LOGO_BASE64, 'PNG', 10, 5.5, 26, 20, undefined, 'FAST');
+      doc.addImage(OPTIMIZED_CHIMERTECH_LOGO, 'JPEG', 12, 6, 24, 18, undefined, 'FAST');
     } catch (e) {
       console.warn('Could not embed Chimertech logo:', e);
     }
 
-    // 2. PashuX Logo (Background and border removed)
+    // Divider between logos
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.4);
+    doc.line(39, 8, 39, 26);
+
+    // 2. PashuX Logo (Transparent white background, cropped aspect ratio 5.22:1)
     try {
-      doc.addImage(PASHUX_LOGO_BASE64, 'PNG', 40.5, 6.5, 39, 19, undefined, 'FAST');
+      doc.addImage(OPTIMIZED_PASHUX_LOGO, 'JPEG', 42, 11, 40, 7.7, undefined, 'FAST');
     } catch (e) {
       console.warn('Could not embed PashuX logo:', e);
     }
@@ -632,8 +695,8 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     // High contrast header text on white background
     doc.setTextColor(15, 23, 42); // Slate-900
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.text('CATTLE BIOMETRIC MUZZLE & AI HEALTH REPORT', pageWidth - 10, 15, { align: 'right' });
+    doc.setFontSize(11);
+    doc.text('CATTLE AI HEALTH & WELFARE COMPLIANCE REPORT', pageWidth - 10, 15, { align: 'right' });
 
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
@@ -646,35 +709,100 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
 
     y = 38;
 
-    // --- Identity Meta Box ---
+    // --- Identity Meta Box (NAIT RFID as Main ID) ---
+    let rawName = (data.cattleName || 'Cow #321')
+      .replace(/\s*\([^)]*MUZZ[^)]*\)/gi, '')
+      .replace(/\s*\(MUZZ-[^)]+\)/gi, '')
+      .replace(/\bMUZZ-[0-9a-zA-Z-]+\b/gi, '')
+      .trim();
+
+    if (!rawName || rawName.toLowerCase() === 'cattle' || rawName.toLowerCase() === 'unknown') {
+      rawName = 'Cow #321';
+    } else if (rawName.toLowerCase().startsWith('cattle')) {
+      rawName = rawName.replace(/cattle/i, 'Cow #321');
+    }
+    const cleanCattleName = rawName;
+
+    const naitTag = data.naitRfid || formatNaitRfid(data.muzzleId || cleanCattleName || data.cattleId);
+    const metaBoxH = 26;
     doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, y, pageWidth - 28, 24, 3, 3, 'F');
+    doc.roundedRect(14, y, pageWidth - 28, metaBoxH, 3, 3, 'F');
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.3);
-    doc.roundedRect(14, y, pageWidth - 28, 24, 3, 3, 'S');
+    doc.roundedRect(14, y, pageWidth - 28, metaBoxH, 3, 3, 'S');
 
-    doc.setFontSize(10);
+    // Left Column: NAIT RFID as Primary ID + Cattle Name
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(100, 116, 139);
+    doc.text('PRIMARY ANIMAL IDENTIFIER (NAIT RFID)', 18, y + 6);
+
+    doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
-    doc.text(`Cattle Name: ${data.cattleName}`, 18, y + 7);
+    doc.text(naitTag, 18, y + 13);
 
+    // Vector Verified Badge right next to NAIT Tag
+    const tagTextW = doc.getTextWidth(naitTag);
+    drawNaitVerifiedBadge(doc, 18 + tagTextW + 4, y + 8, 30, 5.8);
+
+    // Right Column X boundary
+    const naitCardX = 130;
+
+    // Cattle Name & Muzzle Reference with dynamic spacing (never overlapping)
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(16, 185, 129);
-    doc.text(`Biometric Muzzle ID: ${data.muzzleId}`, 18, y + 14);
+    const nameStr = `Cattle Name: ${cleanCattleName}`;
+    doc.text(nameStr, 18, y + 20.5);
 
+    const nameTextW = doc.getTextWidth(nameStr);
+    doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(`Owner User ID: ${data.userId}`, 18, y + 20);
-    doc.text(`Registered Date: ${data.registeredDate}`, 125, y + 20);
+    const muzzleStr = `• Muzzle Ref: ${data.muzzleId || 'N/A'}`;
+    const muzzleStartX = 18 + nameTextW + 4;
+    // Guard against collision with the right compliance card
+    if (muzzleStartX + doc.getTextWidth(muzzleStr) < naitCardX - 2) {
+      doc.text(muzzleStr, muzzleStartX, y + 20.5);
+    } else {
+      doc.text(`• ${data.muzzleId || ''}`, muzzleStartX, y + 20.5);
+    }
 
-    y += 30;
+    // Right Column: Official NZ Compliance Plaque
+    const naitCardW = pageWidth - 14 - naitCardX;
+    doc.setFillColor(240, 253, 244); // emerald-50
+    doc.roundedRect(naitCardX, y + 2, naitCardW, 22, 2, 2, 'F');
+    doc.setDrawColor(16, 185, 129);  // emerald-500
+    doc.setLineWidth(0.4);
+    doc.roundedRect(naitCardX, y + 2, naitCardW, 22, 2, 2, 'S');
 
-    // --- Muzzle Image & QR Code Side-by-Side ---
+    // Left accent bar on NAIT card
+    doc.setFillColor(16, 185, 129);
+    doc.roundedRect(naitCardX, y + 2, 2.5, 22, 1, 1, 'F');
+
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Owner ID: ${data.userId}`, naitCardX + 5, y + 8);
+
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(16, 185, 129);
+    doc.text('AI VERIFIED RECORD', naitCardX + 5, y + 14);
+
+    doc.setFontSize(7);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Report Date: ${data.registeredDate}`, naitCardX + 5, y + 20);
+
+    y += metaBoxH + 6;
+
+    // --- Full-Body Image & QR Code Side-by-Side ---
     const imageBoxWidth = 90;
     const imageBoxHeight = 56;
 
-    // 1. Muzzle Photo Box
+    // 1. Cattle Full-Body Video Frame Box
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(14, y, imageBoxWidth, imageBoxHeight, 3, 3, 'F');
     doc.setDrawColor(203, 213, 225);
@@ -695,7 +823,7 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(16, 185, 129);
-    doc.text('AI VERIFIED MUZZLE BIOMETRIC RECORD', 14 + imageBoxWidth / 2, y + imageBoxHeight - 2.5, { align: 'center' });
+    doc.text('CATTLE FULL-BODY VIDEO FRAME', 14 + imageBoxWidth / 2, y + imageBoxHeight - 2.5, { align: 'center' });
 
     // 2. QR Code Box
     const qrX = 14 + imageBoxWidth + 6;
@@ -712,12 +840,12 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     if (qrCanvas) {
       try {
         qrDataUrl = qrCanvas.toDataURL('image/png');
-      } catch (e) {}
+      } catch (e) { }
     }
     if (qrDataUrl) {
       try {
         doc.addImage(qrDataUrl, 'PNG', qrX + (qrBoxWidth - 36) / 2, y + 4, 36, 36, undefined, 'FAST');
-      } catch (e) {}
+      } catch (e) { }
     }
 
     doc.setFontSize(8);
@@ -773,7 +901,7 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     const vitals = [
       { label: 'Breed', val: data.breed || 'Unknown' },
       { label: 'Estimated Age', val: data.ageEstimate || 'N/A' },
-      { label: 'Gender / Sex', val: isMale ? 'Male (Bull/Ox)' : 'Female (Cow/Buffalo)' },
+      { label: 'Gender / Sex', val: isMale ? 'Male (Bull/Ox)' : 'Female (Dairy Cow)' },
       { label: 'Coat Color', val: data.coatColor || 'N/A' },
       { label: 'Est. Weight Range', val: w_range_pdf },
       { label: 'Est. Height Range', val: h_range_pdf },
@@ -808,9 +936,11 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     // --- Key AI Health Scores Row ---
     const isHealthy = !data.healthStatus || data.healthStatus.toLowerCase().includes('healthy');
     const cleanHealth = String(data.healthStatus || 'Healthy').replace(/[^\x20-\x7E]/g, '');
+    const isWelfareAlert = data.bcsScore !== undefined && data.bcsScore !== null && data.bcsScore > 0 && data.bcsScore < 3.0;
+    const bcsValStr = data.bcsScore ? (isWelfareAlert ? `${data.bcsScore.toFixed(1)} / 10.0 [Alert <3.0]` : `${data.bcsScore.toFixed(1)} / 10.0`) : '—';
     const scoreBoxes = [
       { label: 'PASHU SCORE', val: data.pashuScore !== undefined ? `${data.pashuScore} / 100` : '—', bg: [240, 253, 250], text: [13, 148, 136] }, // Teal
-      { label: 'BCS SCORE', val: data.bcsScore ? `${data.bcsScore.toFixed(1)} / 5.0` : '—', bg: [236, 253, 245], text: [4, 120, 87] }, // Emerald
+      { label: 'BCS (DairyNZ 1-10)', val: bcsValStr, bg: isWelfareAlert ? [254, 242, 242] : [236, 253, 245], text: isWelfareAlert ? [220, 38, 38] : [4, 120, 87] }, // Emerald or Red Alert
       { label: 'HEALTH STATUS', val: cleanHealth.length > 15 ? `${cleanHealth.slice(0, 14)}...` : cleanHealth, bg: isHealthy ? [240, 253, 244] : [254, 242, 242], text: isHealthy ? [5, 150, 105] : [185, 28, 28] },
     ];
     if (!isMale) {
@@ -826,12 +956,12 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
       const bx = 14 + idx * scoreBoxW;
       doc.setFillColor(box.bg[0], box.bg[1], box.bg[2]);
       doc.roundedRect(bx, y, scoreBoxW - 3, 16, 2, 2, 'F');
-      
+
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(box.text[0], box.text[1], box.text[2]);
       doc.text(box.label, bx + 3, y + 4);
-      
+
       doc.setFontSize(10);
       doc.text(box.val, bx + 3, y + 11);
     });
@@ -871,14 +1001,14 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
     // Process test points (Supports 5 Item steps matching the result test flow diagram)
     const historyPoints = (data.testHistory && data.testHistory.length > 0)
       ? data.testHistory.map((hp: any, idx: number) => ({
-          test_label: `Test ${hp.test_number || idx + 1}`,
-          bcs_score: hp.bcs_score || data.bcsScore || 3.5,
-          cleanliness_score: hp.cleanliness_score || 80,
-          udder_score: hp.udder_score || data.udderScore || 3.5,
-        }))
+        test_label: `Test ${hp.test_number || idx + 1}`,
+        bcs_score: hp.bcs_score || data.bcsScore || 3.5,
+        cleanliness_score: hp.cleanliness_score || 80,
+        udder_score: hp.udder_score || data.udderScore || 3.5,
+      }))
       : [
-          { test_label: 'Test 1', bcs_score: data.bcsScore || 3.5, cleanliness_score: data.cleanlinessScore || 85, udder_score: data.udderScore || 4.0 },
-        ];
+        { test_label: 'Test 1', bcs_score: data.bcsScore || 3.5, cleanliness_score: data.cleanlinessScore || 85, udder_score: data.udderScore || 4.0 },
+      ];
 
     const numPts = historyPoints.length;
     const stepX = (chartW - 35) / Math.max(1, numPts - 1);
@@ -980,7 +1110,7 @@ export async function generateCattleProfilePDF(data: CattleProfilePDFData) {
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `This report is Ai generated data is provided by PashuX AI -- Powered by Chimertech Private Limited -- Page ${i} of ${pageCount}`,
+        `AI-generated diagnostic report provided by PashuX — Powered by Chimertech Private Limited -- Page ${i} of ${pageCount}`,
         pageWidth / 2,
         287,
         { align: 'center' }

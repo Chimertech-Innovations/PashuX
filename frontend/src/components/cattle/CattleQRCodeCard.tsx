@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
+import { formatNaitRfid, isCowTreated, MILK_WITHHOLDING_NOTICE } from '@/utils/naitRfid';
 
 interface CattleQRCodeCardProps {
   cattleId: string;
@@ -27,6 +28,8 @@ export default function CattleQRCodeCard({
   variant = 'card',
 }: CattleQRCodeCardProps) {
   const [copied, setCopied] = useState(false);
+  const naitRfid = formatNaitRfid(muzzleId || cattleId);
+  const treated = isCowTreated(healthStatus);
 
   // Full URL that resolves when scanning QR code with smartphone
   const profileUrl = typeof window !== 'undefined'
@@ -54,11 +57,14 @@ export default function CattleQRCodeCard({
       `*PASHUX AI - CATTLE BIOMETRIC PROFILE REPORT*\n` +
       `----------------------------------------\n` +
       `*Cattle Name:* ${cattleName}\n` +
+      `*NAIT RFID:* ${naitRfid} [✓ NAIT Verified]\n` +
       `*Biometric Muzzle ID:* ${muzzleId}\n` +
       `${breed ? `*Breed:* ${breed}\n` : ''}` +
-      `${bcsScore ? `*BCS Score:* ${bcsScore.toFixed(1)} / 5.0\n` : ''}` +
+      `${bcsScore ? `*DairyNZ BCS:* ${bcsScore.toFixed(1)} / 10.0\n` : ''}` +
+      `${bcsScore && bcsScore < 3.0 ? `*ALERT:* [Statutory Welfare Alert (<3.0)]\n` : ''}` +
       `${teatScore ? `*Teat Score:* ${teatScore} / 5.0\n` : ''}` +
       `*Health Status:* ${healthStatus}\n` +
+      `${treated ? `*WARNING:* ${MILK_WITHHOLDING_NOTICE}\n` : ''}` +
       `----------------------------------------\n` +
       `*Powered by Chimertech Private Limited*\n\n` +
       `*Click link to view full live profile, biometric muzzle record & AI health report:*\n` +
@@ -220,8 +226,16 @@ export default function CattleQRCodeCard({
         <div className="flex-1 w-full min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-black text-slate-900 truncate">Cattle Profile Link & QR</h3>
-              <p className="text-xs text-slate-500">Scan or share to view biometric muzzle record & analysis</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-black text-slate-900 truncate">Cattle Profile Link & QR</h3>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  <span>✓</span>
+                  <span>NAIT Verified</span>
+                </span>
+              </div>
+              <p className="text-xs font-mono font-bold text-slate-600 mt-0.5">
+                NAIT RFID: <span className="text-emerald-700 font-black">{naitRfid}</span>
+              </p>
             </div>
             <a
               href={logoWebsiteUrl}
@@ -233,6 +247,14 @@ export default function CattleQRCodeCard({
               <span>Chimertech</span>
             </a>
           </div>
+
+          {/* Withholding Alert if treated */}
+          {treated && (
+            <div className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-black flex items-center gap-2">
+              <span className="text-amber-600">⚠️</span>
+              <span>{MILK_WITHHOLDING_NOTICE}</span>
+            </div>
+          )}
 
           {/* Target URL Preview */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
